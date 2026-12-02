@@ -164,3 +164,26 @@ body.readonly .card-actions { display: none !important; }
 .draft-discard-btn:hover { background: #f59e0b; color: #fff; }
 .draft-publish-btn { margin-left: 12px; padding: 4px 14px; border: 1px solid #3b82f6; background: #3b82f6; color: #fff; border-radius: 6px; font-size: 12px; cursor: pointer; white-space: nowrap; transition: .15s; font-weight: 500; }
 .draft-publish-btn:hover { background: #2563eb; border-color: #2563eb; }
+
+/* hot badge */
+.card-hot { position: absolute; bottom: 10px; right: 14px; font-size: 16px; z-index: 1; filter: drop-shadow(0 1px 2px rgba(0,0,0,.15)); }
+
+/* stats modal */
+.stats-panel { max-width: 640px; }
+.stats-filter { display: flex; align-items: center; gap: 8px; }
+.stats-filter label { font-size: 13px; font-weight: 500; }
+.stats-range-btn { padding: 5px 12px; font-size: 12px; }
+.stats-range-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.stats-summary { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
+.stats-summary .stats-kpi { flex: 1; min-width: 140px; background: var(--bg); border-radius: 10px; padding: 12px 16px; }
+.stats-kpi .k { font-size: 12px; color: var(--text-sub); }
+.stats-kpi .v { font-size: 20px; font-weight: 700; margin-top: 4px; }
+.stats-kpi .sub { font-size: 11px; color: var(--text-sub); margin-top: 2px; }
+.stats-section-title { font-size: 14px; font-weight: 600; margin-top: 10px; }
+.stats-list { max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+.stats-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--bg); border-radius: 8px; font-size: 13px; }
+.stats-row .stats-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stats-row .stats-count { font-weight: 700; color: var(--primary); }
+.stats-row .stats-time { font-size: 11px; color: var(--text-sub); }
+.stats-row .stats-bar { height: 6px; border-radius: 3px; background: linear-gradient(90deg,#3b82f6,#8b5cf6); min-width: 4px; }
+.stats-empty { text-align: center; color: var(--text-sub); padding: 16px 0; font-size: 13px; }

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20260916a">
 <title>财务中心-AI应用导航台</title>
-<link rel="stylesheet" href="style.css?v=20260914b">
+<link rel="stylesheet" href="style.css?v=20261202a">
 </head>
 <body>
 <div class="app">
@@ -107,6 +107,10 @@
           <input type="checkbox" id="f_pinned">
           <label for="f_pinned">置顶（常用）</label>
         </div>
+        <div class="field checkbox">
+          <input type="checkbox" id="f_hot">
+          <label for="f_hot">🔥 火热（周期内访问次数多）</label>
+        </div>
         <div class="modal-foot">
           <button type="button" class="btn ghost" id="modalCancel">取消</button>
           <button type="submit" class="btn primary">保存</button>
@@ -133,8 +137,36 @@
     </div>
   </div>
 
+  <!-- 访问统计弹窗（管理员） -->
+  <div class="modal" id="statsModal" hidden>
+    <div class="modal-mask"></div>
+    <div class="modal-panel stats-panel">
+      <div class="modal-head">
+        <h2>📈 访问统计</h2>
+        <button class="btn-icon" id="statsModalClose" title="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="stats-filter">
+          <label>统计周期：</label>
+          <button class="btn stats-range-btn active" data-range="7">近7天</button>
+          <button class="btn stats-range-btn" data-range="30">近30天</button>
+          <button class="btn stats-range-btn" data-range="0">全部</button>
+        </div>
+        <div class="stats-summary" id="statsSummary"></div>
+        <h3 class="stats-section-title">网页访问记录</h3>
+        <div id="pageVisitsList" class="stats-list"></div>
+        <h3 class="stats-section-title">应用点击排行</h3>
+        <div id="appClicksList" class="stats-list"></div>
+        <div class="modal-foot">
+          <button class="btn" id="statsClearBtn">🗑 清空统计</button>
+          <button class="btn primary" id="statsModalClose2">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" hidden></div>
 </div>
-<script src="app.js?v=20260914b"></script>
+<script src="app.js?v=20261202a"></script>
 </body>
 </html>

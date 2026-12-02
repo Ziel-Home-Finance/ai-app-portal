@@ -1,9 +1,11 @@
 const LS_DRAFT_KEY = 'ai_app_portal_draft_v2';
 const LS_GH_TOKEN_KEY = 'ai_app_portal_gh_token';
+const LS_STATS_KEY = 'ai_app_portal_stats_v1';
 const GH_REPO = 'Ziel-Home-Finance/ai-app-portal';
 const GH_BRANCH = 'main';
 const GH_FILE_PATH = 'apps.json';
 let baseState = null;
+let statsRange = 7; // 统计周期：7=近7天，30=近30天，0=全部
 let state = { meta: { title: 'AI 应用导航台', subtitle: '', adminPassword: '' }, categories: [], apps: [] };
 let isAdmin = false;
 let hasDraft = false;
@@ -11,6 +13,97 @@ let filter = { category: 'all', view: 'group', q: '' };
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
+
+// ---- stats ----
+function loadStats() {
+  try { return JSON.parse(localStorage.getItem(LS_STATS_KEY)) || { pageVisits: [], appClicks: {} }; }
+  catch (e) { return { pageVisits: [], appClicks: {} }; }
+}
+function saveStats(s) { localStorage.setItem(LS_STATS_KEY, JSON.stringify(s)); }
+function recordPageVisit() {
+  const s = loadStats();
+  s.pageVisits.push({ t: Date.now() });
+  // 只保留最近 2000 条页面访问
+  if (s.pageVisits.length > 2000) s.pageVisits = s.pageVisits.slice(-2000);
+  saveStats(s);
+}
+function recordAppClick(appId) {
+  const s = loadStats();
+  s.appClicks[appId] = s.appClicks[appId] || [];
+  s.appClicks[appId].push({ t: Date.now() });
+  // 每个应用只保留最近 500 条点击
+  if (s.appClicks[appId].length > 500) s.appClicks[appId] = s.appClicks[appId].slice(-500);
+  saveStats(s);
+}
+function filterByRange(arr, range) {
+  if (!range) return arr;
+  const cutoff = Date.now() - range * 24 * 60 * 60 * 1000;
+  return arr.filter((x) => x.t >= cutoff);
+}
+function fmtTime(ts) {
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
+function renderStats() {
+  const s = loadStats();
+  const visits = filterByRange(s.pageVisits || [], statsRange);
+  const clicksAll = s.appClicks || {};
+  // 应用点击聚合
+  const clickRows = [];
+  Object.keys(clicksAll).forEach((id) => {
+    const list = filterByRange(clicksAll[id], statsRange);
+    if (list.length) clickRows.push({ id, count: list.length, last: list[list.length - 1].t });
+  });
+  clickRows.sort((a, b) => b.count - a.count);
+  const totalClicks = clickRows.reduce((sum, r) => sum + r.count, 0);
+  const maxClick = clickRows.length ? clickRows[0].count : 0;
+  const lastVisit = visits.length ? visits[visits.length - 1].t : null;
+  const rangeLabel = statsRange === 7 ? '近 7 天' : statsRange === 30 ? '近 30 天' : '全部时间';
+
+  // summary
+  const sum = $('#statsSummary');
+  sum.innerHTML =
+    '<div class="stats-kpi"><div class="k">网页访问次数（' + rangeLabel + '）</div><div class="v">' + visits.length + '</div><div class="sub">' + (lastVisit ? '最近：' + fmtTime(lastVisit) : '暂无') + '</div></div>'
+    + '<div class="stats-kpi"><div class="k">应用点击总次数（' + rangeLabel + '）</div><div class="v">' + totalClicks + '</div><div class="sub">' + clickRows.length + ' 个应用被点击</div></div>';
+
+  // page visits list（最近 30 条倒序）
+  const pv = $('#pageVisitsList');
+  if (!visits.length) {
+    pv.innerHTML = '<div class="stats-empty">暂无访问记录</div>';
+  } else {
+    pv.innerHTML = visits.slice(-30).reverse().map((v) =>
+      '<div class="stats-row"><span class="stats-name">页面访问</span><span class="stats-time">' + fmtTime(v.t) + '</span></div>'
+    ).join('');
+  }
+
+  // app clicks list
+  const ac = $('#appClicksList');
+  if (!clickRows.length) {
+    ac.innerHTML = '<div class="stats-empty">暂无点击记录</div>';
+  } else {
+    ac.innerHTML = clickRows.map((r) => {
+      const app = state.apps.find((a) => a.id === r.id);
+      const name = app ? app.name : '（已删除应用）';
+      const barW = maxClick ? Math.max(4, Math.round(r.count / maxClick * 160)) : 4;
+      return '<div class="stats-row"><span class="stats-name" title="' + escapeHTML(name) + '">' + escapeHTML(name) + '</span>'
+        + '<span class="stats-bar" style="width:' + barW + 'px"></span>'
+        + '<span class="stats-count">' + r.count + ' 次</span>'
+        + '<span class="stats-time">最近：' + fmtTime(r.last) + '</span></div>';
+    }).join('');
+  }
+}
+function openStatsModal() {
+  $('#statsModal').hidden = false;
+  renderStats();
+}
+function closeStatsModal() { $('#statsModal').hidden = true; }
+function clearStats() {
+  if (!confirm('确定清空所有统计数据？此操作不可恢复。')) return;
+  localStorage.removeItem(LS_STATS_KEY);
+  renderStats();
+  toast('统计数据已清空');
+}
 
 // ---- data ----
 async function loadBase() {
@@ -99,6 +192,7 @@ function renderMenu() {
     addM(wrap, '🔑  管理员登录', promptLogin);
     addSep(wrap);
   } else {
+    addM(wrap, '📈  访问统计', openStatsModal);
     addM(wrap, '🏷️  管理分类', openCatModal);
     addM(wrap, '🔑  修改管理员密码', promptChangePassword);
     addSep(wrap);
@@ -482,6 +576,9 @@ async function init() {
   renderCategories();
   render();
   renderBanner();
+
+  // 记录本次页面访问（每人浏览器本地统计）
+  recordPageVisit();
 }
 
 function bind() {
@@ -510,12 +607,22 @@ function bind() {
   $('#catModalCancel').addEventListener('click', closeCatModal);
   $('#catModalAdd').addEventListener('click', addCat);
   $('#catModal .modal-mask').addEventListener('click', closeCatModal);
+  $('#statsModalClose').addEventListener('click', closeStatsModal);
+  $('#statsModalClose2').addEventListener('click', closeStatsModal);
+  $('#statsClearBtn').addEventListener('click', clearStats);
+  $('#statsModal .modal-mask').addEventListener('click', closeStatsModal);
+  $$('.stats-range-btn').forEach((b) => b.addEventListener('click', () => {
+    $$('.stats-range-btn').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    statsRange = parseInt(b.dataset.range, 10) || 0;
+    renderStats();
+  }));
   document.addEventListener('keydown', (e) => {
     if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA' && !document.activeElement.isContentEditable) {
       e.preventDefault();
       $('#searchInput').focus();
     }
-    if (e.key === 'Escape') { closeModal(); closeCatModal(); }
+    if (e.key === 'Escape') { closeModal(); closeCatModal(); closeStatsModal(); }
   });
 }
 
@@ -596,7 +703,8 @@ function cardHTML(a) {
     + '<div class="card-top"><div class="card-name" title="' + escapeHTML(a.name) + '">' + escapeHTML(a.name) + '</div>' + (a.platform || a.contact || a.group ? '<div class="card-badges">' + (a.platform ? '<span class="card-platform">' + escapeHTML(a.platform) + '</span>' : '') + (a.contact ? '<span class="card-contact">' + escapeHTML(a.contact) + '</span>' : '') + (a.group ? '<span class="card-group">' + escapeHTML(a.group) + '</span>' : '') + '</div>' : '') + '</div>'
     + '<div class="card-desc">' + escapeHTML(a.description || '') + '</div>'
     + (tags ? '<div class="card-tags">' + tags + '</div>' : '')
-    + (isAdmin ? '<div class="card-actions"><button data-act="edit" title="编辑">✎</button><button data-act="pin" title="置顶">' + (a.pinned ? '📌' : '📍') + '</button><button data-act="del" title="删除">🗑</button></div>' : '')
+    + (a.hot ? '<span class="card-hot" title="火热应用">🔥</span>' : '')
+    + (isAdmin ? '<div class="card-actions"><button data-act="edit" title="编辑">✎</button><button data-act="pin" title="置顶">' + (a.pinned ? '📌' : '📍') + '</button><button data-act="hot" title="火热">' + (a.hot ? '🔥' : '🚫') + '</button><button data-act="del" title="删除">🗑</button></div>' : '')
     + '</div>';
 }
 function bindCards() {
@@ -605,7 +713,7 @@ function bindCards() {
     card.addEventListener('click', (e) => {
       if (e.target.closest('.card-actions')) return;
       const a = state.apps.find((x) => x.id === id);
-      if (a) window.open(a.url, '_blank', 'noopener');
+      if (a) { recordAppClick(id); window.open(a.url, '_blank', 'noopener'); }
     });
     card.querySelectorAll('.card-actions button').forEach((b) => {
       b.addEventListener('click', (e) => {
@@ -617,6 +725,11 @@ function bindCards() {
           a.pinned = !a.pinned;
           markDraft(); render(); renderCategories();
           toast(a.pinned ? '已置顶' : '已取消置顶');
+        } else if (act === 'hot') {
+          const a = state.apps.find((x) => x.id === id);
+          a.hot = !a.hot;
+          markDraft(); render();
+          toast(a.hot ? '🔥 已标记为火热应用' : '已取消火热标记');
         } else if (act === 'del') {
           if (confirm('确定删除该应用？')) {
             state.apps = state.apps.filter((x) => x.id !== id);
@@ -647,6 +760,7 @@ function openModal(id) {
     $('#f_group').value = a.group || '';
     $('#f_tags').value = (a.tags || []).join(', ');
     $('#f_pinned').checked = !!a.pinned;
+    $('#f_hot').checked = !!a.hot;
   } else {
     $('#appForm').reset();
     $('#f_id').value = '';
@@ -669,7 +783,8 @@ function onSubmit(e) {
     contact: $('#f_contact').value.trim(),
     group: $('#f_group').value.trim(),
     tags: $('#f_tags').value.split(',').map((s) => s.trim()).filter(Boolean),
-    pinned: $('#f_pinned').checked
+    pinned: $('#f_pinned').checked,
+    hot: $('#f_hot').checked
   };
   const idx = state.apps.findIndex((x) => x.id === id);
   if (idx >= 0) state.apps[idx] = data; else state.apps.push(data);
