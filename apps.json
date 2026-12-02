@@ -122,7 +122,8 @@
         "信息披露",
         "数据治理"
       ],
-      "pinned": false
+      "pinned": false,
+      "hot": true
     },
     {
       "id": "a1787306520146",
@@ -188,7 +189,8 @@
       "tags": [
         "基础数据"
       ],
-      "pinned": false
+      "pinned": false,
+      "hot": true
     },
     {
       "id": "a1791355526971",
@@ -222,7 +224,8 @@
         "财报附注",
         "信息披露"
       ],
-      "pinned": false
+      "pinned": false,
+      "hot": false
     },
     {
       "id": "a1793960694906",
