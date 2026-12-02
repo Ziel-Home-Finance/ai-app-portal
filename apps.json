@@ -172,7 +172,8 @@
       "tags": [
         "基础数据"
       ],
-      "pinned": false
+      "pinned": false,
+      "hot": true
     },
     {
       "id": "a1789036174167",
@@ -204,7 +205,8 @@
         "数据识别",
         "墨西哥"
       ],
-      "pinned": false
+      "pinned": false,
+      "hot": true
     },
     {
       "id": "a1792727846535",
@@ -236,7 +238,8 @@
         "财报附注",
         "信息披露"
       ],
-      "pinned": false
+      "pinned": false,
+      "hot": false
     }
   ]
 }
