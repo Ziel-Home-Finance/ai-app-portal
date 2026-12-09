@@ -250,7 +250,7 @@
       "name": "成本同比分析",
       "url": "https://lianhuan-tidai-fenxi.app.workbuddy.host/?sharecode=6JAEQBCJWW",
       "description": "季度成本占比同比分析，分析颗粒度按照销售组织 + VOC国家分组 + 最早SKU清洗比对，最终呈现具体到销售组织+VOC国家分组成本占比波动原因（可下拆至到售价、成本、结构因素打开）。",
-      "icon": "🔗",
+      "icon": "https://ziel-home-finance.github.io/ai-app-portal/icons/成本同比分析.png?v=1796808751757",
       "category": "data",
       "platform": "WORKBUDDY",
       "contact": "王元杰",
