@@ -244,6 +244,22 @@
       ],
       "pinned": false,
       "hot": false
+    },
+    {
+      "id": "a1796808688074",
+      "name": "成本同比分析",
+      "url": "https://lianhuan-tidai-fenxi.app.workbuddy.host/?sharecode=6JAEQBCJWW",
+      "description": "季度成本占比同比分析，分析颗粒度按照销售组织 + VOC国家分组 + 最早SKU清洗比对，最终呈现具体到销售组织+VOC国家分组成本占比波动原因（可下拆至到售价、成本、结构因素打开）。",
+      "icon": "🔗",
+      "category": "data",
+      "platform": "WORKBUDDY",
+      "contact": "王元杰",
+      "group": "成本管理组",
+      "tags": [
+        "财务分析，成本分析，连环替代，采购降本"
+      ],
+      "pinned": false,
+      "hot": false
     }
   ]
 }
