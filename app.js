@@ -1,9 +1,14 @@
 const LS_DRAFT_KEY = 'ai_app_portal_draft_v2';
 const LS_GH_TOKEN_KEY = 'ai_app_portal_gh_token';
 const LS_STATS_KEY = 'ai_app_portal_stats_v1';
+const LS_VID_KEY = 'ai_app_portal_vid';
 const GH_REPO = 'Ziel-Home-Finance/ai-app-portal';
 const GH_BRANCH = 'main';
 const GH_FILE_PATH = 'apps.json';
+// Supabase 全员统计（publishable key 为公开密钥，可放前端；写入/读取受 RLS 限制）
+const SB_URL = 'https://ohuuuxqlhfvfkwydgbdn.supabase.co';
+const SB_KEY = 'sb_publishable_iNRNlcg2TQP-LUPbkD7Cbg_C37Er1XT';
+const SB_TABLE = 'portal_events';
 let baseState = null;
 let statsRange = 7; // 统计周期：7=近7天，30=近30天，0=全部
 let state = { meta: { title: 'AI 应用导航台', subtitle: '', adminPassword: '' }, categories: [], apps: [] };
@@ -14,27 +19,58 @@ let filter = { category: 'all', view: 'group', q: '' };
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
 
-// ---- stats ----
+// ---- stats（云端全员统计 + 本机缓存兜底） ----
+function getVisitorId() {
+  let v = localStorage.getItem(LS_VID_KEY);
+  if (!v) {
+    v = 'v_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    localStorage.setItem(LS_VID_KEY, v);
+  }
+  return v;
+}
 function loadStats() {
   try { return JSON.parse(localStorage.getItem(LS_STATS_KEY)) || { pageVisits: [], appClicks: {} }; }
   catch (e) { return { pageVisits: [], appClicks: {} }; }
 }
 function saveStats(s) { localStorage.setItem(LS_STATS_KEY, JSON.stringify(s)); }
-function recordPageVisit() {
+
+// 写一份本机缓存：云端不可用时作为兜底展示
+function saveLocalStat(type, app) {
   const s = loadStats();
-  s.pageVisits.push({ t: Date.now() });
-  // 只保留最近 2000 条页面访问
-  if (s.pageVisits.length > 2000) s.pageVisits = s.pageVisits.slice(-2000);
+  if (type === 'visit') {
+    s.pageVisits.push({ t: Date.now() });
+    if (s.pageVisits.length > 2000) s.pageVisits = s.pageVisits.slice(-2000);
+  } else {
+    const id = app && app.id || '__unknown__';
+    s.appClicks[id] = s.appClicks[id] || [];
+    s.appClicks[id].push({ t: Date.now() });
+    if (s.appClicks[id].length > 500) s.appClicks[id] = s.appClicks[id].slice(-500);
+  }
   saveStats(s);
 }
-function recordAppClick(appId) {
-  const s = loadStats();
-  s.appClicks[appId] = s.appClicks[appId] || [];
-  s.appClicks[appId].push({ t: Date.now() });
-  // 每个应用只保留最近 500 条点击
-  if (s.appClicks[appId].length > 500) s.appClicks[appId] = s.appClicks[appId].slice(-500);
-  saveStats(s);
+
+// 上报一条事件到 Supabase；失败静默降级，不影响使用
+function sbReport(type, app) {
+  saveLocalStat(type, app);
+  const payload = {
+    type: type,
+    app_id: app ? app.id : null,
+    app_name: app ? app.name : null,
+    visitor_id: getVisitorId()
+  };
+  fetch(SB_URL + '/rest/v1/' + SB_TABLE, {
+    method: 'POST',
+    headers: {
+      apikey: SB_KEY,
+      Authorization: 'Bearer ' + SB_KEY,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal'
+    },
+    body: JSON.stringify(payload),
+    keepalive: true
+  }).catch(() => {});
 }
+
 function filterByRange(arr, range) {
   if (!range) return arr;
   const cutoff = Date.now() - range * 24 * 60 * 60 * 1000;
@@ -45,64 +81,106 @@ function fmtTime(ts) {
   const pad = (n) => String(n).padStart(2, '0');
   return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
 }
-function renderStats() {
+
+// 从云端拉取全员事件并聚合
+async function fetchRemoteStats() {
+  let url = SB_URL + '/rest/v1/' + SB_TABLE + '?select=ts,type,app_id,app_name,visitor_id&order=ts.desc&limit=5000';
+  if (statsRange) {
+    const cutoff = Date.now() - statsRange * 24 * 60 * 60 * 1000;
+    url += '&ts=gte.' + encodeURIComponent(new Date(cutoff).toISOString());
+  }
+  const resp = await fetch(url, { headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY } });
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  const rows = await resp.json();
+  const visits = [];
+  const clicks = {};
+  rows.forEach((r) => {
+    const t = new Date(r.ts).getTime();
+    if (r.type === 'visit') {
+      visits.push({ t });
+    } else if (r.type === 'click') {
+      const key = r.app_id || '__unknown__';
+      clicks[key] = clicks[key] || { id: r.app_id, name: r.app_name, count: 0, last: 0 };
+      const c = clicks[key];
+      c.count++;
+      if (t > c.last) c.last = t;
+    }
+  });
+  visits.sort((a, b) => b.t - a.t);
+  const clickRows = Object.values(clicks).sort((a, b) => b.count - a.count);
+  return { visits, clickRows, offline: false };
+}
+
+// 本机缓存聚合（云端不可用时兜底）
+function localAggregate() {
   const s = loadStats();
   const visits = filterByRange(s.pageVisits || [], statsRange);
   const clicksAll = s.appClicks || {};
-  // 应用点击聚合
   const clickRows = [];
   Object.keys(clicksAll).forEach((id) => {
     const list = filterByRange(clicksAll[id], statsRange);
-    if (list.length) clickRows.push({ id, count: list.length, last: list[list.length - 1].t });
+    if (list.length) clickRows.push({ id: id, name: null, count: list.length, last: list[list.length - 1].t });
   });
+  visits.sort((a, b) => b.t - a.t);
   clickRows.sort((a, b) => b.count - a.count);
+  return { visits, clickRows, offline: true };
+}
+
+async function renderStats() {
+  let data;
+  try { data = await fetchRemoteStats(); }
+  catch (e) { data = localAggregate(); }
+
+  const visits = data.visits;
+  const clickRows = data.clickRows;
   const totalClicks = clickRows.reduce((sum, r) => sum + r.count, 0);
   const maxClick = clickRows.length ? clickRows[0].count : 0;
-  const lastVisit = visits.length ? visits[visits.length - 1].t : null;
+  const lastVisit = visits.length ? visits[0].t : null;
   const rangeLabel = statsRange === 7 ? '近 7 天' : statsRange === 30 ? '近 30 天' : '全部时间';
 
-  // summary
   const sum = $('#statsSummary');
   sum.innerHTML =
     '<div class="stats-kpi"><div class="k">网页访问次数（' + rangeLabel + '）</div><div class="v">' + visits.length + '</div><div class="sub">' + (lastVisit ? '最近：' + fmtTime(lastVisit) : '暂无') + '</div></div>'
-    + '<div class="stats-kpi"><div class="k">应用点击总次数（' + rangeLabel + '）</div><div class="v">' + totalClicks + '</div><div class="sub">' + clickRows.length + ' 个应用被点击</div></div>';
+    + '<div class="stats-kpi"><div class="k">应用点击总次数（' + rangeLabel + '）</div><div class="v">' + totalClicks + '</div><div class="sub">' + clickRows.length + ' 个应用被点击</div></div>'
+    + (data.offline ? '<div class="stats-offline">⚠ 云端暂不可用，当前显示为本机记录</div>' : '');
 
-  // page visits list（最近 30 条倒序）
   const pv = $('#pageVisitsList');
   if (!visits.length) {
     pv.innerHTML = '<div class="stats-empty">暂无访问记录</div>';
   } else {
-    pv.innerHTML = visits.slice(-30).reverse().map((v) =>
+    pv.innerHTML = visits.slice(0, 30).map((v) =>
       '<div class="stats-row"><span class="stats-name">页面访问</span><span class="stats-time">' + fmtTime(v.t) + '</span></div>'
     ).join('');
   }
 
-  // app clicks list
   const ac = $('#appClicksList');
   if (!clickRows.length) {
     ac.innerHTML = '<div class="stats-empty">暂无点击记录</div>';
   } else {
     ac.innerHTML = clickRows.map((r) => {
       const app = state.apps.find((a) => a.id === r.id);
-      const name = app ? app.name : '（已删除应用）';
+      const name = app ? app.name : (r.name || '（已删除应用）');
       const barW = maxClick ? Math.max(4, Math.round(r.count / maxClick * 160)) : 4;
       return '<div class="stats-row"><span class="stats-name" title="' + escapeHTML(name) + '">' + escapeHTML(name) + '</span>'
         + '<span class="stats-bar" style="width:' + barW + 'px"></span>'
         + '<span class="stats-count">' + r.count + ' 次</span>'
-        + '<span class="stats-time">最近：' + fmtTime(r.last) + '</span></div>';
+        + '<span class="stats-time">最近：' + (r.last ? fmtTime(r.last) : '—') + '</span></div>';
     }).join('');
   }
 }
 function openStatsModal() {
   $('#statsModal').hidden = false;
+  $('#statsSummary').innerHTML = '<div class="stats-empty">正在加载统计…</div>';
+  $('#pageVisitsList').innerHTML = '';
+  $('#appClicksList').innerHTML = '';
   renderStats();
 }
 function closeStatsModal() { $('#statsModal').hidden = true; }
 function clearStats() {
-  if (!confirm('确定清空所有统计数据？此操作不可恢复。')) return;
+  if (!confirm('清空本机保存的统计缓存？\n\n云端 Supabase 记录匿名身份无权删除，需要在后台清理。')) return;
   localStorage.removeItem(LS_STATS_KEY);
   renderStats();
-  toast('统计数据已清空');
+  toast('本机记录已清空');
 }
 
 // ---- data ----
@@ -577,8 +655,8 @@ async function init() {
   render();
   renderBanner();
 
-  // 记录本次页面访问（每人浏览器本地统计）
-  recordPageVisit();
+  // 记录本次页面访问（云端全员统计，本机缓存兜底）
+  sbReport('visit', null);
 }
 
 function bind() {
@@ -713,7 +791,7 @@ function bindCards() {
     card.addEventListener('click', (e) => {
       if (e.target.closest('.card-actions')) return;
       const a = state.apps.find((x) => x.id === id);
-      if (a) { recordAppClick(id); window.open(a.url, '_blank', 'noopener'); }
+      if (a) { sbReport('click', a); window.open(a.url, '_blank', 'noopener'); }
     });
     card.querySelectorAll('.card-actions button').forEach((b) => {
       b.addEventListener('click', (e) => {
