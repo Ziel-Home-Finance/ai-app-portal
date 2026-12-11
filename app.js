@@ -14,6 +14,7 @@ let statsRange = 7; // 统计周期：7=近7天，30=近30天，0=全部
 let state = { meta: { title: 'AI 应用导航台', subtitle: '', adminPassword: '' }, categories: [], apps: [] };
 let isAdmin = false;
 let hasDraft = false;
+let catEditIndex = -1; // -1 表示新增，>=0 为编辑的分类下标
 let filter = { category: 'all', view: 'group', q: '' };
 
 const $ = (s) => document.querySelector(s);
@@ -346,7 +347,7 @@ function renderCatList() {
     const dnBtn = document.createElement('button'); dnBtn.textContent = '↓'; dnBtn.title = '下移';
     dnBtn.addEventListener('click', () => moveCat(i, 1));
     const eb = document.createElement('button'); eb.textContent = '✎'; eb.title = '编辑';
-    eb.addEventListener('click', () => editCat(i));
+    eb.addEventListener('click', () => openCatEdit(i));
     const db = document.createElement('button'); db.textContent = '🗑'; db.title = '删除';
     db.addEventListener('click', () => delCat(i));
     acts.append(upBtn, dnBtn, eb, db);
@@ -363,17 +364,44 @@ function moveCat(i, dir) {
   markDraft();
   renderCategories(); render(); renderCatList();
 }
-function editCat(i) {
-  const c = state.categories[i];
-  const name = prompt('分类名称：', c.name);
-  if (name === null) return;
-  const icon = prompt('分类图标（emoji）：', c.icon || '📦');
-  if (icon === null) return;
-  c.name = (name || '').trim() || c.name;
-  c.icon = (icon || '').trim() || c.icon;
+function openCatEdit(i) {
+  catEditIndex = i;
+  const c = i >= 0 ? state.categories[i] : null;
+  $('#ceTitle').textContent = c ? '编辑分类' : '添加分类';
+  $('#ce_name').value = c ? c.name : '';
+  $('#ce_icon').value = c ? (c.icon || '') : '';
+  updateCatIconPreview();
+  $('#catEditModal').hidden = false;
+  setTimeout(() => $('#ce_name').focus(), 50);
+}
+function closeCatEditModal() { $('#catEditModal').hidden = true; }
+function updateCatIconPreview() {
+  const raw = ($('#ce_icon').value || '').trim();
+  const pv = $('#ce_preview');
+  if (/^https?:\/\//.test(raw)) {
+    pv.innerHTML = '<img class="cat-icon-img" src="' + escapeHTML(raw) + '" alt="">';
+  } else {
+    pv.textContent = raw || '📦';
+  }
+}
+function onCatEditSubmit(e) {
+  e.preventDefault();
+  const name = ($('#ce_name').value || '').trim();
+  const icon = ($('#ce_icon').value || '').trim();
+  if (!name) { toast('请填写分类名称'); return; }
+  if (catEditIndex >= 0) {
+    const c = state.categories[catEditIndex];
+    if (!c) return;
+    c.name = name;
+    c.icon = icon || c.icon || '📦';
+    toast('已更新分类');
+  } else {
+    state.categories.push({ id: 'cat_' + Date.now(), name: name, icon: icon || '📁', color: '#6b7280' });
+    toast('已添加分类');
+  }
   markDraft();
+  closeCatEditModal();
   renderCategories(); render(); renderCatList();
-  toast('已更新分类');
 }
 function delCat(i) {
   const c = state.categories[i];
@@ -387,15 +415,7 @@ function delCat(i) {
   renderCategories(); render(); renderCatList();
   toast('已删除');
 }
-function addCat() {
-  const name = prompt('新分类名称：');
-  if (!name) return;
-  const icon = prompt('分类图标（emoji）：', '📁') || '📁';
-  state.categories.push({ id: 'cat_' + Date.now(), name: name.trim(), icon: icon.trim(), color: '#6b7280' });
-  markDraft();
-  renderCategories(); render(); renderCatList();
-  toast('已添加分类');
-}
+function addCat() { openCatEdit(-1); }
 
 // ---- export / discard ----
 function exportConfig() {
@@ -685,6 +705,11 @@ function bind() {
   $('#catModalCancel').addEventListener('click', closeCatModal);
   $('#catModalAdd').addEventListener('click', addCat);
   $('#catModal .modal-mask').addEventListener('click', closeCatModal);
+  $('#ceClose').addEventListener('click', closeCatEditModal);
+  $('#ceCancel').addEventListener('click', closeCatEditModal);
+  $('#ceForm').addEventListener('submit', onCatEditSubmit);
+  $('#ce_icon').addEventListener('input', updateCatIconPreview);
+  $('#catEditModal .modal-mask').addEventListener('click', closeCatEditModal);
   $('#statsModalClose').addEventListener('click', closeStatsModal);
   $('#statsModalClose2').addEventListener('click', closeStatsModal);
   $('#statsClearBtn').addEventListener('click', clearStats);
@@ -700,7 +725,7 @@ function bind() {
       e.preventDefault();
       $('#searchInput').focus();
     }
-    if (e.key === 'Escape') { closeModal(); closeCatModal(); closeStatsModal(); }
+    if (e.key === 'Escape') { closeModal(); closeCatModal(); closeCatEditModal(); closeStatsModal(); }
   });
 }
 

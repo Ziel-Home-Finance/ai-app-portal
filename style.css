@@ -154,6 +154,9 @@ body.readonly .card-actions { display: none !important; }
 .cat-actions button { width: 28px; height: 28px; border: 1px solid var(--border); background: var(--surface); border-radius: 7px; cursor: pointer; font-size: 12px; color: var(--text-sub); transition: .15s; }
 .cat-actions button:hover { color: var(--primary); border-color: var(--primary); }
 .cat-empty { text-align: center; color: var(--text-sub); padding: 30px 0; font-size: 13px; }
+.ce-icon-row { display: flex; align-items: center; gap: 10px; }
+.ce-preview { flex: 0 0 36px; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; font-size: 22px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); }
+.ce-preview .cat-icon-img { width: 24px; height: 24px; border-radius: 4px; object-fit: cover; }
 
 /* draft banner */
 .draft-banner { background: #fef3c7; border-bottom: 1px solid #fcd34d; color: #92400e; padding: 9px 32px; font-size: 13px; display: flex; align-items: center; gap: 8px; justify-content: center; }

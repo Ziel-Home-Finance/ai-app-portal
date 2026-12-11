@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20260916a">
 <title>财务中心-AI应用导航台</title>
-<link rel="stylesheet" href="style.css?v=20261211a">
+<link rel="stylesheet" href="style.css?v=20261211b">
 </head>
 <body>
 <div class="app">
@@ -137,6 +137,34 @@
     </div>
   </div>
 
+  <!-- 分类编辑弹窗（名称 + 图标） -->
+  <div class="modal" id="catEditModal" hidden>
+    <div class="modal-mask"></div>
+    <div class="modal-panel">
+      <div class="modal-head">
+        <h2 id="ceTitle">编辑分类</h2>
+        <button class="btn-icon" id="ceClose" title="关闭">✕</button>
+      </div>
+      <form id="ceForm" class="modal-body">
+        <div class="field">
+          <label>分类名称 *</label>
+          <input id="ce_name" required placeholder="如：考核" maxlength="20">
+        </div>
+        <div class="field">
+          <label>分类图标</label>
+          <div class="ce-icon-row">
+            <span id="ce_preview" class="ce-preview">📦</span>
+            <input id="ce_icon" placeholder="emoji（如 🧾）或图片链接 https://...">
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn ghost" id="ceCancel">取消</button>
+          <button type="submit" class="btn primary">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- 访问统计弹窗（管理员） -->
   <div class="modal" id="statsModal" hidden>
     <div class="modal-mask"></div>
@@ -167,6 +195,6 @@
 
   <div class="toast" id="toast" hidden></div>
 </div>
-<script src="app.js?v=20261211a"></script>
+<script src="app.js?v=20261211b"></script>
 </body>
 </html>
