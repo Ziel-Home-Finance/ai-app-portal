@@ -304,6 +304,22 @@
       ],
       "pinned": false,
       "hot": false
+    },
+    {
+      "id": "a1797389510587",
+      "name": "管财差异分析看板",
+      "url": "https://www.workbuddy.cn/space/d/OOti021qoTiNA2x9uRDoHk?source=3",
+      "description": "管财差异分析",
+      "icon": "🔗",
+      "category": "data",
+      "platform": "WORKBUDDY",
+      "contact": "于利巧",
+      "group": "报表合规组",
+      "tags": [
+        "财管报差异"
+      ],
+      "pinned": false,
+      "hot": false
     }
   ]
 }
