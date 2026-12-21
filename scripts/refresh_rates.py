@@ -1,0 +1,239 @@
+# -*- coding: utf-8 -*-
+"""
+评估汇率定时刷新脚本（GitHub Actions / 本地均可运行，仅依赖 Python 标准库）。
+
+输入：data/snapshot.base.json —— 结构快照（敞口/ZFI 行，含上一次打包时的评估汇率）。
+输出：data/rates.json —— 按 ``公司|年月|货币对`` 索引的评估汇率覆盖表，前端拉取后叠加在包内快照上。
+
+口径（与看板锁定规则一致，不得改动）：
+- 身份：自建应用 app_id/app_secret 换 tenant_access_token（走仓库 Secrets，不进前端包）；
+- 取数：日表「应用取数-集团日汇率」+ 各国 SAP 维护行，按 2.1 映射（公司 -> 国家/汇率类型/本位币）；
+- 只取与明细同月的记录，取当月最新一条；P 类型（P9 上月参考）不取；报价归一为 1 交易币 = x 本位币；
+- 历史月份：保留 base 快照已有评估汇率，仅在缺失时回源 Base 补缺；
+- 当月：始终回源 Base 取最新一条，Base 缺源时回退 base 快照值；
+- 任一组合无源 -> 该键不写入 rates，前端沿用包内值/留空。
+
+环境变量：FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_BASE_TOKEN（缺省本 Base）。
+凭证缺失时走离线模式：rates 直接复用 base 快照中的评估汇率。
+"""
+import json
+import os
+import urllib.request
+import urllib.parse
+import datetime
+import collections
+import warnings
+
+warnings.filterwarnings("ignore")
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_SNAPSHOT = os.path.join(BASE_DIR, "data", "snapshot.base.json")
+RATES_OUT = os.path.join(BASE_DIR, "data", "rates.json")
+DEFAULT_BASE = "UbPJbTwvOaSAXdsMsKlclS9HnHf"
+TZ = datetime.timezone(datetime.timedelta(hours=8))
+
+MAPPING = {
+    "6010": ("中国", "M", "CNY"), "6020": ("中国", "M", "CNY"), "6060": ("中国", "M", "CNY"),
+    "6070": ("中国", "M", "CNY"), "6080": ("中国", "M", "CNY"), "6090": ("中国", "M", "CNY"),
+    "6091": ("中国", "M", "CNY"),
+    "6030": ("香港", "M9", "USD"), "6031": ("香港", "M9", "USD"), "6032": ("香港", "M9", "USD"),
+    "7010": ("越南", "M", "VND"),
+    "7040": ("德国", "M1", "EUR"), "7041": ("德国", "M1", "EUR"),
+    "7042": ("波兰", "M12", "PLN"),
+    "7050": ("美国", "M2", "USD"), "7051": ("美国", "M2", "USD"),
+    "7052": ("加拿大", "M13", "CAD"),
+    "7061": ("韩国", "M10", "KRW"), "7060": ("日本", "M3", "JPY"),
+    "7070": ("英国", "M7", "GBP"), "7080": ("墨西哥", "M4", "MXN"),
+    "7081": ("巴西", "M11", "BRL"), "7090": ("澳洲", "M6", "AUD"),
+}
+TABLES = {
+    "韩国": "tblSZYj6nSYX2R85", "波兰": "tbls6CQdy2bTtvi9", "加拿大": "tblvabOXyEhIgcWD",
+    "巴西": "tblqBAO71Jwv554G", "香港": "tbliiefC6jfegbkU", "美国": "tblQkkkLe3aaR0c3",
+    "日本": "tblI9KKOaFrUvUlu", "澳洲": "tblaSnwFaJjXV0qM", "英国": "tbl6p0L0BZ0nOebB",
+    "中国": "tbljIzHy7veEPSLe", "德国": "tblK4oI5kyHeMuSB", "墨西哥": "tblshnsL2px04NId",
+}
+DAILY = "tblMFHcpH5QjtW4i"
+
+
+def num(v):
+    if v is None:
+        return None
+    if isinstance(v, str):
+        v = v.strip()
+        if v in ("", "-", "—", "None"):
+            return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def iso(d):
+    if d is None:
+        return ""
+    if isinstance(d, (int, float)):
+        return datetime.datetime.fromtimestamp(d / 1000, TZ).strftime("%Y-%m-%d")
+    return str(d)[:10]
+
+
+class BaseRateClient:
+    def __init__(self, app_id, app_secret, base_token):
+        self.app_id = app_id
+        self.app_secret = app_secret
+        self.base_token = base_token
+        self._token = None
+        self._token_exp = 0
+        self._idx: dict = {}
+
+    def _tenant_token(self):
+        if self._token and self.time_left() > 60:
+            return self._token
+        body = json.dumps({"app_id": self.app_id, "app_secret": self.app_secret}).encode()
+        req = urllib.request.Request(
+            "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+            data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=20) as r:
+            data = json.load(r)
+        if data.get("code") != 0:
+            raise RuntimeError(f"tenant token 失败: {data}")
+        self._token = data["tenant_access_token"]
+        self._token_exp = datetime.datetime.now().timestamp() + data.get("expire", 7200)
+        return self._token
+
+    def time_left(self):
+        return self._token_exp - datetime.datetime.now().timestamp()
+
+    def _get(self, path, params=None):
+        url = f"https://open.feishu.cn{path}"
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self._tenant_token()}"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+
+    def _pull(self, tid):
+        out, pt = [], ""
+        while True:
+            params = {"page_size": 500}
+            if pt:
+                params["page_token"] = pt
+            d = self._get(f"/open-apis/bitable/v1/apps/{self.base_token}/tables/{tid}/records", params)
+            dd = d.get("data", {})
+            out.extend(x.get("fields", {}) for x in dd.get("items", []))
+            if not dd.get("has_more"):
+                break
+            pt = dd.get("page_token", "")
+        return out
+
+    def load_index(self):
+        idx = collections.defaultdict(list)
+        for tag, tid in {**TABLES, "日表": DAILY}.items():
+            for f in self._pull(tid):
+                a, b = f.get("从"), f.get("到")
+                if not a or not b:
+                    continue
+                rt = str(f.get("汇率类型") or "").strip()
+                if rt.startswith("P"):  # P9 上月参考，不取
+                    continue
+                country = f.get("国家/地区") or tag
+                idx[(country, a, b, rt)].append((
+                    iso(f.get("有效自")), a, b,
+                    num(f.get("直接报价的汇率")), num(f.get("间接报价"))))
+        self._idx = idx
+
+    def rate_for(self, country, ccy, base, wt, ym):
+        cands = []
+        for (ct, a, b, rt), recs in self._idx.items():
+            if ct != country or {a, b} != {ccy, base}:
+                continue
+            if rt != wt and rt != "M":
+                continue
+            cands.extend(recs)
+        if not cands:
+            return None
+        pool = [x for x in cands if x[0][:7] == ym]
+        if not pool:
+            return None
+        pool.sort(key=lambda x: x[0])
+        _date, a, b, direct, indirect = pool[-1]
+        if a == ccy and b == base:
+            v = direct if direct is not None else (1 / indirect if indirect else None)
+        else:
+            v = indirect if indirect is not None else (1 / direct if direct else None)
+        return v
+
+
+def rate_key(comp, ym, pair):
+    return f"{comp or ''}|{ym or ''}|{pair or ''}"
+
+
+def main():
+    with open(BASE_SNAPSHOT, encoding="utf-8") as f:
+        snap = json.load(f)
+
+    months = snap.get("meta", {}).get("months", [])
+    current_month = months[-1] if months else None
+
+    app_id = os.environ.get("FEISHU_APP_ID")
+    app_secret = os.environ.get("FEISHU_APP_SECRET")
+    base_token = os.environ.get("FEISHU_BASE_TOKEN", DEFAULT_BASE)
+    client = None
+    if app_id and app_secret:
+        client = BaseRateClient(app_id, app_secret, base_token)
+        client.load_index()
+        print("Base 索引加载完成")
+    else:
+        print("未配置 FEISHU_APP_ID/SECRET，走离线模式（沿用 base 快照汇率）")
+
+    rates: dict = {}
+    missing = []
+    refilled = 0
+    refreshed = 0
+
+    for r in snap["exposure"]:
+        comp, ym, pair = r.get("comp"), r.get("ym"), r.get("pair")
+        key = rate_key(comp, ym, pair)
+        base_eval = r.get("eval")
+        new_eval = base_eval
+
+        if client is not None:
+            m = MAPPING.get(comp)
+            if m:
+                country, wt, _本位 = m
+                remote = client.rate_for(country, r.get("ccy"), r.get("base"), wt, ym)
+                if current_month and ym == current_month:
+                    # 当月：回源取最新；缺源回退 base
+                    if remote is not None:
+                        new_eval = remote
+                        refreshed += 1
+                else:
+                    # 历史月：补缺
+                    if base_eval is None and remote is not None:
+                        new_eval = remote
+                        refilled += 1
+
+        if new_eval is not None:
+            rates[key] = new_eval
+        else:
+            missing.append({"ym": ym, "comp": comp, "country": r.get("country"), "pair": pair})
+
+    payload = {
+        "generatedAt": datetime.datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S"),
+        "source": "评估汇率取自飞书 Base（应用取数-集团日汇率），每日定时刷新",
+        "currentMonth": current_month,
+        "count": len(rates),
+        "missingCount": len(missing),
+        "refilled": refilled,
+        "refreshedCurrent": refreshed,
+        "rates": rates,
+    }
+
+    with open(RATES_OUT, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
+
+    print(f"exposure={len(snap['exposure'])} rates={len(rates)} "
+          f"refilledHistory={refilled} refreshedCurrent={refreshed} stillMissing={len(missing)}")
+
+
+if __name__ == "__main__":
+    main()
