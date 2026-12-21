@@ -2,19 +2,19 @@
 """
 评估汇率定时刷新脚本（GitHub Actions / 本地均可运行，仅依赖 Python 标准库）。
 
-输入：data/snapshot.base.json —— 结构快照（敞口/ZFI 行，含上一次打包时的评估汇率）。
+输入：data/rows.index.json —— 精简行索引（公司/年月/货币对/交易币/本位币/国家），
+      不含敞口金额、客商、报表项目等敏感明细；完整明细只存在看板包内快照。
 输出：data/rates.json —— 按 ``公司|年月|货币对`` 索引的评估汇率覆盖表，前端拉取后叠加在包内快照上。
 
 口径（与看板锁定规则一致，不得改动）：
 - 身份：自建应用 app_id/app_secret 换 tenant_access_token（走仓库 Secrets，不进前端包）；
 - 取数：日表「应用取数-集团日汇率」+ 各国 SAP 维护行，按 2.1 映射（公司 -> 国家/汇率类型/本位币）；
 - 只取与明细同月的记录，取当月最新一条；P 类型（P9 上月参考）不取；报价归一为 1 交易币 = x 本位币；
-- 历史月份：保留 base 快照已有评估汇率，仅在缺失时回源 Base 补缺；
-- 当月：始终回源 Base 取最新一条，Base 缺源时回退 base 快照值；
-- 任一组合无源 -> 该键不写入 rates，前端沿用包内值/留空。
+- 远端有源则写入覆盖表；远端无源的组合不写入，前端沿用包内快照原值（留空即留空）；
+- 历史月份已结账，不回写覆盖；当月以远端最新价为准。
 
 环境变量：FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_BASE_TOKEN（缺省本 Base）。
-凭证缺失时走离线模式：rates 直接复用 base 快照中的评估汇率。
+凭证缺失时走离线模式：不产出远端覆盖，rates 为空。
 """
 import json
 import os
@@ -27,7 +27,7 @@ import warnings
 warnings.filterwarnings("ignore")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BASE_SNAPSHOT = os.path.join(BASE_DIR, "data", "snapshot.base.json")
+ROWS_INDEX = os.path.join(BASE_DIR, "data", "rows.index.json")
 RATES_OUT = os.path.join(BASE_DIR, "data", "rates.json")
 DEFAULT_BASE = "UbPJbTwvOaSAXdsMsKlclS9HnHf"
 TZ = datetime.timezone(datetime.timedelta(hours=8))
@@ -168,10 +168,10 @@ def rate_key(comp, ym, pair):
 
 
 def main():
-    with open(BASE_SNAPSHOT, encoding="utf-8") as f:
-        snap = json.load(f)
+    with open(ROWS_INDEX, encoding="utf-8") as f:
+        index = json.load(f)
 
-    months = snap.get("meta", {}).get("months", [])
+    months = index.get("meta", {}).get("months", [])
     current_month = months[-1] if months else None
 
     app_id = os.environ.get("FEISHU_APP_ID")
@@ -183,37 +183,23 @@ def main():
         client.load_index()
         print("Base 索引加载完成")
     else:
-        print("未配置 FEISHU_APP_ID/SECRET，走离线模式（沿用 base 快照汇率）")
+        print("未配置 FEISHU_APP_ID/SECRET，走离线模式（不产出远端覆盖）")
 
     rates: dict = {}
     missing = []
-    refilled = 0
-    refreshed = 0
 
-    for r in snap["exposure"]:
+    for r in index["rows"]:
         comp, ym, pair = r.get("comp"), r.get("ym"), r.get("pair")
         key = rate_key(comp, ym, pair)
-        base_eval = r.get("eval")
-        new_eval = base_eval
-
+        remote = None
         if client is not None:
             m = MAPPING.get(comp)
             if m:
                 country, wt, _本位 = m
                 remote = client.rate_for(country, r.get("ccy"), r.get("base"), wt, ym)
-                if current_month and ym == current_month:
-                    # 当月：回源取最新；缺源回退 base
-                    if remote is not None:
-                        new_eval = remote
-                        refreshed += 1
-                else:
-                    # 历史月：补缺
-                    if base_eval is None and remote is not None:
-                        new_eval = remote
-                        refilled += 1
 
-        if new_eval is not None:
-            rates[key] = new_eval
+        if remote is not None:
+            rates[key] = remote
         else:
             missing.append({"ym": ym, "comp": comp, "country": r.get("country"), "pair": pair})
 
@@ -223,16 +209,13 @@ def main():
         "currentMonth": current_month,
         "count": len(rates),
         "missingCount": len(missing),
-        "refilled": refilled,
-        "refreshedCurrent": refreshed,
         "rates": rates,
     }
 
     with open(RATES_OUT, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
 
-    print(f"exposure={len(snap['exposure'])} rates={len(rates)} "
-          f"refilledHistory={refilled} refreshedCurrent={refreshed} stillMissing={len(missing)}")
+    print(f"combos={len(index['rows'])} rates={len(rates)} stillMissing={len(missing)}")
 
 
 if __name__ == "__main__":
