@@ -141,7 +141,7 @@ class BaseRateClient:
                     num(f.get("直接报价的汇率")), num(f.get("间接报价"))))
         self._idx = idx
 
-    def rate_for(self, country, ccy, base, wt, ym):
+    def _cands(self, country, ccy, base, wt):
         cands = []
         for (ct, a, b, rt), recs in self._idx.items():
             if ct != country or {a, b} != {ccy, base}:
@@ -149,18 +149,30 @@ class BaseRateClient:
             if rt != wt and rt != "M":
                 continue
             cands.extend(recs)
+        return cands
+
+    def rate_for(self, country, ccy, base, wt, ym):
+        """返回 (汇率, 记录日期)；当月无记录时为 (None, None)。"""
+        cands = self._cands(country, ccy, base, wt)
         if not cands:
-            return None
+            return None, None
         pool = [x for x in cands if x[0][:7] == ym]
         if not pool:
-            return None
+            return None, None
         pool.sort(key=lambda x: x[0])
-        _date, a, b, direct, indirect = pool[-1]
+        date, a, b, direct, indirect = pool[-1]
         if a == ccy and b == base:
             v = direct if direct is not None else (1 / indirect if indirect else None)
         else:
             v = indirect if indirect is not None else (1 / direct if direct else None)
-        return v
+        return v, date
+
+    def latest_date(self, country, ccy, base, wt):
+        cands = self._cands(country, ccy, base, wt)
+        if not cands:
+            return None
+        cands.sort(key=lambda x: x[0])
+        return cands[-1][0] or None
 
 
 def rate_key(comp, ym, pair):
@@ -185,37 +197,61 @@ def main():
     else:
         print("未配置 FEISHU_APP_ID/SECRET，走离线模式（不产出远端覆盖）")
 
+    today_str = datetime.datetime.now(TZ).strftime("%Y-%m-%d")
     rates: dict = {}
-    missing = []
+    pending = []
 
     for r in index["rows"]:
         comp, ym, pair = r.get("comp"), r.get("ym"), r.get("pair")
+        ccy, base = r.get("ccy"), r.get("base")
+        country = r.get("country")
         key = rate_key(comp, ym, pair)
-        remote = None
+        v, date = None, None
         if client is not None:
             m = MAPPING.get(comp)
             if m:
                 country, wt, _本位 = m
-                remote = client.rate_for(country, r.get("ccy"), r.get("base"), wt, ym)
+                v, date = client.rate_for(country, ccy, base, wt, ym)
 
-        if remote is not None:
-            rates[key] = remote
+        if v is not None:
+            rates[key] = {"v": v, "date": date}
         else:
-            missing.append({"ym": ym, "comp": comp, "country": r.get("country"), "pair": pair})
+            date = None
+
+        # 仅当月组合标记待处理：当天无记录 -> 沿用最近汇率日（fallback）或 Base 尚无当天汇率（missing）
+        if current_month and ym == current_month:
+            latest = None
+            if client is not None and MAPPING.get(comp):
+                _c, wt, _b = MAPPING[comp]
+                latest = client.latest_date(country, ccy, base, wt)
+            if v is not None and date != today_str:
+                pending.append({
+                    "ym": ym, "comp": comp, "country": country, "pair": pair,
+                    "ccy": ccy, "base": base, "status": "fallback",
+                    "date": date, "latestDate": latest,
+                })
+            elif v is None:
+                pending.append({
+                    "ym": ym, "comp": comp, "country": country, "pair": pair,
+                    "ccy": ccy, "base": base, "status": "missing",
+                    "date": None, "latestDate": latest,
+                })
 
     payload = {
         "generatedAt": datetime.datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S"),
         "source": "评估汇率取自飞书 Base（应用取数-集团日汇率），每日定时刷新",
         "currentMonth": current_month,
+        "today": today_str,
         "count": len(rates),
-        "missingCount": len(missing),
+        "missingCount": sum(1 for p in pending if p["status"] == "missing"),
+        "pending": pending,
         "rates": rates,
     }
 
     with open(RATES_OUT, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
 
-    print(f"combos={len(index['rows'])} rates={len(rates)} stillMissing={len(missing)}")
+    print(f"combos={len(index['rows'])} rates={len(rates)} pending={len(pending)} missing={payload['missingCount']}")
 
 
 if __name__ == "__main__":
