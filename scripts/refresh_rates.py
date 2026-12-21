@@ -239,7 +239,7 @@ def main():
 
     payload = {
         "generatedAt": datetime.datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S"),
-        "source": "评估汇率取自飞书 Base（应用取数-集团日汇率），每日定时刷新",
+        "source": "评估汇率取自飞书 Base（应用取数-集团日汇率），日度更新；仅评估汇率可手动获取，SAP 快照不可手动刷新",
         "currentMonth": current_month,
         "today": today_str,
         "count": len(rates),
