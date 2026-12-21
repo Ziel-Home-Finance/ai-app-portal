@@ -9,7 +9,7 @@
 口径（与看板锁定规则一致，不得改动）：
 - 身份：自建应用 app_id/app_secret 换 tenant_access_token（走仓库 Secrets，不进前端包）；
 - 取数：日表「应用取数-集团日汇率」+ 各国 SAP 维护行，按 2.1 映射（公司 -> 国家/汇率类型/本位币）；
-- 只取与明细同月的记录，取当月最新一条；P 类型（P9 上月参考）不取；报价归一为 1 交易币 = x 本位币；
+- 只取与明细同月、生效日不晚于今天的记录，取当月最新一条；P 类型（P9 上月参考）不取；报价归一为 1 交易币 = x 本位币；
 - 远端有源则写入覆盖表；远端无源的组合不写入，前端沿用包内快照原值（留空即留空）；
 - 历史月份已结账，不回写覆盖；当月以远端最新价为准。
 
@@ -84,6 +84,7 @@ class BaseRateClient:
         self._token = None
         self._token_exp = 0
         self._idx: dict = {}
+        self.today: str | None = None
 
     def _tenant_token(self):
         if self._token and self.time_left() > 60:
@@ -151,12 +152,16 @@ class BaseRateClient:
             cands.extend(recs)
         return cands
 
+    def _eligible(self, rec):
+        """生效日不晚于今天：未来预录的汇率当天不能使用。"""
+        return bool(rec[0]) and (self.today is None or rec[0] <= self.today)
+
     def rate_for(self, country, ccy, base, wt, ym):
-        """返回 (汇率, 记录日期)；当月无记录时为 (None, None)。"""
+        """返回 (汇率, 记录日期)；当月无有效记录时为 (None, None)。"""
         cands = self._cands(country, ccy, base, wt)
         if not cands:
             return None, None
-        pool = [x for x in cands if x[0][:7] == ym]
+        pool = [x for x in cands if x[0][:7] == ym and self._eligible(x)]
         if not pool:
             return None, None
         pool.sort(key=lambda x: x[0])
@@ -168,7 +173,7 @@ class BaseRateClient:
         return v, date
 
     def latest_date(self, country, ccy, base, wt):
-        cands = self._cands(country, ccy, base, wt)
+        cands = [x for x in self._cands(country, ccy, base, wt) if self._eligible(x)]
         if not cands:
             return None
         cands.sort(key=lambda x: x[0])
@@ -198,6 +203,8 @@ def main():
         print("未配置 FEISHU_APP_ID/SECRET，走离线模式（不产出远端覆盖）")
 
     today_str = datetime.datetime.now(TZ).strftime("%Y-%m-%d")
+    if client is not None:
+        client.today = today_str
     rates: dict = {}
     pending = []
 
