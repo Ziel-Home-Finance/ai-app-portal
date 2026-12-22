@@ -24,6 +24,10 @@ on:
         description: 结束月 YYYY-MM（period 时必填）
         required: false
         type: string
+      keep_to:
+        description: 可选截断月 YYYY-MM，合并后剔除晚于该月的基线残留行
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -54,4 +58,5 @@ jobs:
           SNAPSHOT_MODE: ${{ inputs.mode || 'full' }}
           SNAPSHOT_FROM: ${{ inputs.from || '' }}
           SNAPSHOT_TO: ${{ inputs.to || '' }}
+          SNAPSHOT_KEEP_TO: ${{ inputs.keep_to || '' }}
         run: python scripts/refresh_snapshot.py
