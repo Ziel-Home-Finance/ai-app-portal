@@ -147,7 +147,8 @@ class FeishuClient:
     def time_left(self):
         return self._token_exp - datetime.datetime.now().timestamp()
 
-    def _get(self, url, params=None):
+    def _get(self, path, params=None):
+        url = path if path.startswith("http") else f"https://open.feishu.cn{path}"
         if params:
             url += "?" + urllib.parse.urlencode(params)
         req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self._tenant_token()}"})
@@ -155,10 +156,10 @@ class FeishuClient:
             return json.load(r)
 
     def list_folder(self, folder_token):
-        """列目录，返回 [{name, type, token}]；自动翻页。"""
+        """列目录，返回原始 files 条目；自动翻页。"""
         out, pt = [], ""
         for _ in range(20):
-            params = {"page_size": 200}
+            params = {"folder_token": folder_token, "page_size": 200}
             if pt:
                 params["page_token"] = pt
             d = self._get("https://open.feishu.cn/open-apis/drive/v1/files", params)
@@ -333,6 +334,8 @@ def pick_files(client: FeishuClient, root_token: str):
             picked[kind][ym] = {"token": token, "name": name, "in_sub": in_sub}
 
     root_entries = client.list_folder(root_token)
+    print("根目录条目：" + ", ".join(
+        f"{f.get('type')}:{f.get('name')}" for f in root_entries))
     for f in root_entries:
         consider(f.get("name"), f.get("type"), f.get("token"), False)
 
