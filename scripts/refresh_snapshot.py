@@ -514,7 +514,7 @@ def main():
     base_zfi = [r for r in snap.get("zfi", []) if r.get("ym") not in zfi_months]
     exposure = base_exp + incoming_exp
     zfi = base_zfi + incoming_zfi
-    if keep_to:
+    if keep_to and mode == "full":
         before_exp, before_zfi = len(exposure), len(zfi)
         exposure = [r for r in exposure if not r.get("ym") or r["ym"] <= keep_to]
         zfi = [r for r in zfi if not r.get("ym") or r["ym"] <= keep_to]
