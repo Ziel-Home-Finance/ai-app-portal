@@ -58,6 +58,5 @@ jobs:
           SNAPSHOT_MODE: ${{ inputs.mode || 'full' }}
           SNAPSHOT_FROM: ${{ inputs.from || '' }}
           SNAPSHOT_TO: ${{ inputs.to || '' }}
-          # 12 月待手工刷新验证通过前，定时/默认全量一律截断到 2026-11；验证后删除该默认值
-          SNAPSHOT_KEEP_TO: ${{ inputs.keep_to || '2026-11' }}
+          SNAPSHOT_KEEP_TO: ${{ inputs.keep_to || '' }}
         run: python scripts/refresh_snapshot.py
