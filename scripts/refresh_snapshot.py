@@ -510,6 +510,7 @@ def main():
     incoming_exp = [r for rs in exp_by_ym.values() for r in rs]
     incoming_zfi = [r for rs in zfi_by_ym.values() for r in rs]
     exp_months, zfi_months = set(exp_by_ym), set(zfi_by_ym)
+    t_after_parse = time.perf_counter()
 
     # 3. 取基线快照：Storage 优先；404 回退本地打包基线
     snap = None
@@ -527,6 +528,7 @@ def main():
         snap = {"generatedAt": "", "source": "", "mapping": MAPPING,
                 "meta": {}, "exposure": [], "zfi": []}
         print("无基线快照，从云盘全量重建")
+    t_after_base = time.perf_counter()
 
     # 4. 增量合并：输入覆盖到的月份整段替换
     base_exp = [r for r in snap.get("exposure", []) if r.get("ym") not in exp_months]
@@ -540,20 +542,26 @@ def main():
         print(f"截断至 {keep_to}：剔除敞口 {before_exp - len(exposure)} 行、"
               f"ZFI {before_zfi - len(zfi)} 行")
     print(f"合并后：敞口 {len(exposure)} 行（替换 {sorted(exp_months)}），"
-          f"ZFI {len(zfi)} 行（替换 {sorted(zfi_months)}）")
+          f"ZFI {len(zfi)} 行（替换 {sorted(zfi_months)}）；基线+合并 "
+          f"{time.perf_counter() - t_after_parse:.1f}s")
 
-    # 5. Base 评估汇率回填（仅空缺行），再重算测算列；无空缺行时不拉取 Base，省掉多张表的分页读取
+    # 5. 评估汇率回填：只补本次新拉取月份的空缺行；历史基线缺失不回写（历史月不回填口径），
+    #    因此 period 刷新通常不需要再翻 Base 多张表。再统一重算测算列。
+    incoming_by_ym = {r["ym"] for r in incoming_exp}
+    need_refill = [r for r in incoming_exp if r["eval"] is None]
     lookup = None
-    if any(r["eval"] is None for r in exposure):
+    if need_refill:
         if app_id and app_secret:
+            t_idx0 = time.perf_counter()
             raw_idx = client.load_rate_index()
             lookup = client.build_rate_lookup(raw_idx)
-            print("Base 汇率索引加载完成（存在空缺评估汇率行）")
+            print(f"Base 汇率索引加载完成（新拉取月份空缺 {len(need_refill)} 行），"
+                  f"耗时 {time.perf_counter() - t_idx0:.1f}s")
         else:
             print("存在空缺评估汇率行，但缺少应用凭证，跳过回填")
     refill = 0
     for r in exposure:
-        if r["eval"] is None and lookup is not None:
+        if r["eval"] is None and lookup is not None and r["ym"] in incoming_by_ym:
             m = MAPPING.get(r["comp"])
             if m:
                 country, wt, _base = m
@@ -590,8 +598,10 @@ def main():
     }
     index = build_index(exposure)
 
+    t_before_dump = time.perf_counter()
     snapshot_bytes = json.dumps(snap, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     index_bytes = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    print(f"序列化完成 {len(snapshot_bytes)/1024/1024:.2f} MB，耗时 {time.perf_counter() - t_before_dump:.1f}s")
 
     if dry_run:
         out_dir = os.path.join(BASE_DIR, "data", "dry-run")
