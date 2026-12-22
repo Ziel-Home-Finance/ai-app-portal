@@ -41,6 +41,7 @@ warnings.filterwarnings("ignore")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCAL_BASELINE = os.path.join(BASE_DIR, "data", "snapshot.base.json")
+RATES_FILE = os.path.join(BASE_DIR, "data", "rates.json")
 
 DEFAULT_BASE_TOKEN = "UbPJbTwvOaSAXdsMsKlclS9HnHf"
 DEFAULT_DRIVE_ROOT = "Zu1YfmyJdl3yszdCXuJcAUxKnPg"
@@ -66,16 +67,6 @@ MAPPING = {
     "7070": ("英国", "P7", "GBP"), "7080": ("墨西哥", "M4", "MXN"),
     "7081": ("巴西", "M11", "BRL"), "7090": ("澳洲", "M6", "AUD"),
 }
-# 映射中指定的计划/前瞻类型（如英国 P7，上月末已维护次月末汇率，当月 1 号即可取）；
-# 其余 P 类型（P9 上月参考、通用 P）仍不取。
-PLANNED_TYPES = {wt for _c, wt, _b in MAPPING.values() if wt.startswith("P")}
-TABLES = {
-    "韩国": "tblSZYj6nSYX2R85", "波兰": "tbls6CQdy2bTtvi9", "加拿大": "tblvabOXyEhIgcWD",
-    "巴西": "tblqBAO71Jwv554G", "香港": "tbliiefC6jfegbkU", "美国": "tblQkkkLe3aaR0c3",
-    "日本": "tblI9KKOaFrUvUlu", "澳洲": "tblaSnwFaJjXV0qM", "英国": "tbl6p0L0BZ0nOebB",
-    "中国": "tbljIzHy7veEPSLe", "德国": "tblK4oI5kyHeMuSB", "墨西哥": "tblshnsL2px04NId",
-}
-DAILY = "tblMFHcpH5QjtW4i"
 
 EXP_SHEET = "集团外币敞口明细"
 ZFI_SHEET = "ZFI078-分币种汇兑损益明细"
@@ -181,72 +172,6 @@ class FeishuClient:
         req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self._tenant_token()}"})
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.read()
-
-    # ---- Base 评估汇率回填（口径与 refresh_snapshot.py 一致）----
-    def load_rate_index(self):
-        import collections as _c
-        idx = _c.defaultdict(list)
-
-        def pull(tid):
-            out, pt = [], ""
-            while True:
-                params = {"page_size": 500}
-                if pt:
-                    params["page_token"] = pt
-                d = self._get(f"/open-apis/bitable/v1/apps/{self.base_token}/tables/{tid}/records", params)
-                dd = d.get("data", {})
-                out.extend(x.get("fields", {}) for x in dd.get("items", []))
-                if not dd.get("has_more"):
-                    break
-                pt = dd.get("page_token", "")
-            return out
-
-        def iso(d):
-            if d is None:
-                return ""
-            if isinstance(d, (int, float)):
-                return datetime.datetime.fromtimestamp(d / 1000, TZ).strftime("%Y-%m-%d")
-            return str(d)[:10]
-
-        for tag, tid in {**TABLES, "日表": DAILY}.items():
-            for f in pull(tid):
-                a, b = f.get("从"), f.get("到")
-                if not a or not b:
-                    continue
-                rt = str(f.get("汇率类型") or "").strip()
-                if rt.startswith("P") and rt not in PLANNED_TYPES:
-                    continue
-                country = f.get("国家/地区") or tag
-                idx[(country, a, b, rt)].append((
-                    iso(f.get("有效自")), a, b,
-                    num(f.get("直接报价的汇率")), num(f.get("间接报价"))))
-        return idx
-
-    @staticmethod
-    def build_rate_lookup(idx):
-        """把 (国家,从,到,类型) 原始索引展开成双向币对的直接查找表，避免逐行遍历全表。"""
-        lookup = collections.defaultdict(list)
-        for (ct, a, b, rt), recs in idx.items():
-            lookup[(ct, a, b, rt)].extend(recs)
-            lookup[(ct, b, a, rt)].extend(recs)
-        return lookup
-
-    @staticmethod
-    def rate_for(lookup, country, ccy, base, wt, ym):
-        recs = list(lookup.get((country, ccy, base, wt), []))
-        recs.extend(lookup.get((country, ccy, base, "M"), []))
-        if not recs:
-            return None
-        pool = [x for x in recs if x[0][:7] == ym]
-        if not pool:
-            return None
-        pool.sort(key=lambda x: x[0])
-        _date, a, b, direct, indirect = pool[-1]
-        if a == ccy and b == base:
-            v = direct if direct is not None else (1 / indirect if indirect else None)
-        else:
-            v = indirect if indirect is not None else (1 / direct if direct else None)
-        return v
 
 
 # ---------- xlsx 解析 ----------
@@ -545,29 +470,32 @@ def main():
           f"ZFI {len(zfi)} 行（替换 {sorted(zfi_months)}）；基线+合并 "
           f"{time.perf_counter() - t_after_parse:.1f}s")
 
-    # 5. 评估汇率回填：只补本次新拉取月份的空缺行；历史基线缺失不回写（历史月不回填口径），
-    #    因此 period 刷新通常不需要再翻 Base 多张表。再统一重算测算列。
+    # 5. 评估汇率回填：只补本次新拉取月份的空缺行；复用每日 refresh-rates 发布到仓库的
+    #    data/rates.json 缓存（同口径、同公司->国家/类型映射），不再逐张串行翻 Base 表
+    #    （13 张表分页拉取曾占 3 分半，是单月刷新的主要瓶颈）。历史基线缺失不回写。
+    cached = {}
+    if os.path.exists(RATES_FILE):
+        try:
+            rj = json.load(open(RATES_FILE, encoding="utf-8"))
+            for k, x in (rj.get("rates") or {}).items():
+                v = x if isinstance(x, (int, float)) else (
+                    x.get("v") if isinstance(x, dict) else None)
+                if v is not None:
+                    cached[k] = v
+            print(f"复用评估汇率缓存 rates.json：{len(cached)} 个组合")
+        except Exception as e:
+            print(f"rates.json 读取失败，跳过回填：{e}")
+    else:
+        print("未找到 rates.json 缓存，跳过评估汇率回填")
+
     incoming_by_ym = {r["ym"] for r in incoming_exp}
-    need_refill = [r for r in incoming_exp if r["eval"] is None]
-    lookup = None
-    if need_refill:
-        if app_id and app_secret:
-            t_idx0 = time.perf_counter()
-            raw_idx = client.load_rate_index()
-            lookup = client.build_rate_lookup(raw_idx)
-            print(f"Base 汇率索引加载完成（新拉取月份空缺 {len(need_refill)} 行），"
-                  f"耗时 {time.perf_counter() - t_idx0:.1f}s")
-        else:
-            print("存在空缺评估汇率行，但缺少应用凭证，跳过回填")
     refill = 0
     for r in exposure:
-        if r["eval"] is None and lookup is not None and r["ym"] in incoming_by_ym:
-            m = MAPPING.get(r["comp"])
-            if m:
-                country, wt, _base = m
-                r["eval"] = client.rate_for(lookup, country, r["ccy"], r["base"], wt, r["ym"])
-                if r["eval"] is not None:
-                    refill += 1
+        if r["eval"] is None and r["ym"] in incoming_by_ym:
+            v = cached.get(f'{r["comp"]}|{r["ym"]}|{r["pair"]}')
+            if v is not None:
+                r["eval"] = v
+                refill += 1
         r["vol1"] = compute_vol1(r["expTc"], r["book"], r["cnyRate"])
         r["gain"] = compute_gain(r["expTc"], r["eval"], r["book"], r["cnyRate"])
 
