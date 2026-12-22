@@ -410,7 +410,7 @@ def build_index(exposure):
 def main():
     app_id = os.environ.get("FEISHU_APP_ID")
     app_secret = os.environ.get("FEISHU_APP_SECRET")
-    base_token = os.environ.get("FEISHU_BASE_TOKEN", DEFAULT_BASE)
+    base_token = os.environ.get("FEISHU_BASE_TOKEN", DEFAULT_BASE_TOKEN)
     drive_root = os.environ.get("DRIVE_ROOT_TOKEN", DEFAULT_DRIVE_ROOT)
     supabase_url = os.environ.get("SUPABASE_URL", DEFAULT_SUPABASE_URL)
     service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
