@@ -375,7 +375,7 @@ def main():
     mode = os.environ.get("SNAPSHOT_MODE", "full").strip().lower()
     period_from = os.environ.get("SNAPSHOT_FROM", "").strip()
     period_to = os.environ.get("SNAPSHOT_TO", "").strip()
-    # 可选截断：合并后丢弃 ym > keep_to 的基线残留行（本次迁移暂不纳入 12 月，留手工刷新）
+    # 可选截断：合并后丢弃 ym > keep_to 的基线残留行（仅 full 模式，留空表示不截断）
     keep_to = os.environ.get("SNAPSHOT_KEEP_TO", "").strip()
 
     def in_period(ym):
