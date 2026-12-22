@@ -236,13 +236,16 @@ def main():
         else:
             date = None
 
-        # 仅当月组合标记待处理：当天无记录 -> 沿用最近汇率日（fallback）或 Base 尚无当天汇率（missing）
+        # 仅当月组合标记待处理：当天无记录 -> 沿用最近汇率日（fallback）或 Base 尚无当天汇率（missing）；
+        # 计划/前瞻类型（英国 P7）取的是当月计划价，不存在当天日表，不标 fallback。
         if current_month and ym == current_month:
+            m = MAPPING.get(comp)
+            wt = m[1] if m else None
+            planned = bool(wt and wt.startswith("P"))
             latest = None
-            if client is not None and MAPPING.get(comp):
-                _c, wt, _b = MAPPING[comp]
+            if client is not None and m:
                 latest = client.latest_date(country, ccy, base, wt)
-            if v is not None and date != today_str:
+            if v is not None and date != today_str and not planned:
                 pending.append({
                     "ym": ym, "comp": comp, "country": country, "pair": pair,
                     "ccy": ccy, "base": base, "status": "fallback",
