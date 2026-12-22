@@ -49,6 +49,7 @@ DEFAULT_SUPABASE_URL = "https://ohuuuxqlhfvfkwydgbdn.supabase.co"
 DEFAULT_BUCKET = "dashboard-data"
 SNAPSHOT_OBJ = "snapshot.json"
 INDEX_OBJ = "rows.index.json"
+CONFIG_OBJ = "dashboard-config.json"
 
 TZ = datetime.timezone(datetime.timedelta(hours=8))
 
@@ -440,12 +441,24 @@ def main():
     # 3. 取基线快照：Storage 优先；404 回退本地打包基线
     snap = None
     storage = None
+    config_month = None
     if not dry_run and service_key:
         storage = StorageClient(supabase_url, service_key, bucket)
         raw = storage.get_object(SNAPSHOT_OBJ)
         if raw is not None:
             snap = json.loads(raw.decode("utf-8"))
             print(f"Storage 基线：敞口 {len(snap.get('exposure', []))} 行，ZFI {len(snap.get('zfi', []))} 行")
+        # 出表分界月由人工在看板上确认 / 撤回，持久化在独立配置对象；快照重建时原样回填
+        cfg_raw = storage.get_object(CONFIG_OBJ)
+        if cfg_raw is not None:
+            try:
+                cfg = json.loads(cfg_raw.decode("utf-8"))
+                cfg_month = cfg.get("actualThroughMonth")
+                if isinstance(cfg_month, str) and re.match(r"^\d{4}-\d{2}$", cfg_month):
+                    config_month = cfg_month
+            except Exception as e:
+                print(f"读取出表配置失败，按未确认处理：{e}")
+    print(f"出表分界月：{config_month or '未确认（最新月仍为测算）'}")
     if snap is None and os.path.exists(LOCAL_BASELINE):
         snap = json.load(open(LOCAL_BASELINE, encoding="utf-8"))
         print(f"本地基线：敞口 {len(snap.get('exposure', []))} 行，ZFI {len(snap.get('zfi', []))} 行")
@@ -520,6 +533,7 @@ def main():
             "pairs": pairs,
             "exposureRows": len(exposure),
             "zfiRows": len(zfi),
+            "actualThroughMonth": config_month,
         },
         "exposure": exposure,
         "zfi": zfi,
