@@ -259,6 +259,24 @@ def parse_workbook(data: bytes, sheet_name: str):
     return hdr, body
 
 
+# 客商字段新旧两套列头兼容：新表「客商编号/客商名称」，旧表「客户/供应商编码/名称」，
+# 且新旧表编号与名称列顺序对调，必须按表头名取值，不能用固定列号。
+NAME_ALIASES = ["客商名称", "客户/供应商名称"]
+CODE_ALIASES = ["客商编号", "客商编码", "客户/供应商编码"]
+
+
+def pick_col(ei, aliases):
+    for a in aliases:
+        if a in ei:
+            return ei[a]
+    return None
+
+
+def col_text(r, ei, aliases):
+    i = pick_col(ei, aliases)
+    return txt(r[i]) if i is not None else None
+
+
 def parse_exposure(data: bytes):
     hdr, body = parse_workbook(data, EXP_SHEET)
     ei = {h: i for i, h in enumerate(hdr)}
@@ -282,8 +300,8 @@ def parse_exposure(data: bytes):
             "acct": txt(r[ei["科目"]]),
             "related": txt(r[ei["是否关联方"]]),
             "category": txt(r[ei["分析类别"]]),
-            "party": txt(r[ei["客户/供应商名称"]]),
-            "partyCode": txt(r[ei["客户/供应商编码"]]),
+            "party": col_text(r, ei, NAME_ALIASES),
+            "partyCode": col_text(r, ei, CODE_ALIASES),
             "rtype": txt(r[ei["汇率类型"]]),
             "expTc": exp_tc,
             "expCny": num(r[ei["敞口（CNY）"]]),
@@ -426,6 +444,8 @@ def main():
     mode = os.environ.get("SNAPSHOT_MODE", "full").strip().lower()
     period_from = os.environ.get("SNAPSHOT_FROM", "").strip()
     period_to = os.environ.get("SNAPSHOT_TO", "").strip()
+    # 可选截断：合并后丢弃 ym > keep_to 的基线残留行（本次迁移暂不纳入 12 月，留手工刷新）
+    keep_to = os.environ.get("SNAPSHOT_KEEP_TO", "").strip()
 
     def in_period(ym):
         if mode != "period" or not ym:
@@ -494,6 +514,12 @@ def main():
     base_zfi = [r for r in snap.get("zfi", []) if r.get("ym") not in zfi_months]
     exposure = base_exp + incoming_exp
     zfi = base_zfi + incoming_zfi
+    if keep_to:
+        before_exp, before_zfi = len(exposure), len(zfi)
+        exposure = [r for r in exposure if not r.get("ym") or r["ym"] <= keep_to]
+        zfi = [r for r in zfi if not r.get("ym") or r["ym"] <= keep_to]
+        print(f"截断至 {keep_to}：剔除敞口 {before_exp - len(exposure)} 行、"
+              f"ZFI {before_zfi - len(zfi)} 行")
     print(f"合并后：敞口 {len(exposure)} 行（替换 {sorted(exp_months)}），"
           f"ZFI {len(zfi)} 行（替换 {sorted(zfi_months)}）")
 
