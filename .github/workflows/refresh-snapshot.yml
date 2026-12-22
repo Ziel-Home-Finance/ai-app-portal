@@ -7,6 +7,23 @@ on:
   schedule:
     - cron: "45 1 * * *"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 获取方式（full=全量，period=指定期间）
+        required: true
+        default: full
+        type: choice
+        options:
+          - full
+          - period
+      from:
+        description: 开始月 YYYY-MM（period 时必填）
+        required: false
+        type: string
+      to:
+        description: 结束月 YYYY-MM（period 时必填）
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -34,4 +51,7 @@ jobs:
           FEISHU_BASE_TOKEN: ${{ secrets.FEISHU_BASE_TOKEN }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SNAPSHOT_MODE: ${{ inputs.mode || 'full' }}
+          SNAPSHOT_FROM: ${{ inputs.from || '' }}
+          SNAPSHOT_TO: ${{ inputs.to || '' }}
         run: python scripts/refresh_snapshot.py

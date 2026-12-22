@@ -419,6 +419,19 @@ def main():
     service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
     bucket = os.environ.get("BUCKET", DEFAULT_BUCKET)
     dry_run = os.environ.get("SNAPSHOT_DRY_RUN") == "1"
+    # 按需刷新：full=全量合并云盘全部月份；period=仅替换指定 [from, to] 月份
+    mode = os.environ.get("SNAPSHOT_MODE", "full").strip().lower()
+    period_from = os.environ.get("SNAPSHOT_FROM", "").strip()
+    period_to = os.environ.get("SNAPSHOT_TO", "").strip()
+
+    def in_period(ym):
+        if mode != "period" or not ym:
+            return True
+        if period_from and ym < period_from:
+            return False
+        if period_to and ym > period_to:
+            return False
+        return True
 
     if not app_id or not app_secret:
         raise SystemExit("缺少 FEISHU_APP_ID / FEISHU_APP_SECRET")
@@ -426,7 +439,8 @@ def main():
 
     # 1. 盘点云盘文件
     picked = pick_files(client, drive_root)
-    print(f"云盘匹配：敞口 {len(picked['exp'])} 份，ZFI {len(picked['zfi'])} 份")
+    print(f"云盘匹配：敞口 {len(picked['exp'])} 份，ZFI {len(picked['zfi'])} 份；模式 {mode}"
+          + (f"，期间 {period_from or '起'}~{period_to or '止'}" if mode == "period" else ""))
 
     # 2. 下载并解析；按行内 ym 归集，同月在多份文件中重复出现时只保留最后一份
     #    （ZFI 导出为累计多月，12 份文件都会重复包含 01–11，不能逐份追加）。
@@ -441,12 +455,14 @@ def main():
     for ym, f in sorted(picked["exp"].items()):
         rows = parse_exposure(client.download_bytes(f["token"]))
         for my, rs in _group_by_ym(rows).items():
-            exp_by_ym[my] = rs
+            if in_period(my):
+                exp_by_ym[my] = rs
         print(f"  敞口 {ym}: {len(rows)} 行（内容月份 {sorted(_group_by_ym(rows))}）")
     for ym, f in sorted(picked["zfi"].items()):
         rows = parse_zfi(client.download_bytes(f["token"]))
         for my, rs in _group_by_ym(rows).items():
-            zfi_by_ym[my] = rs
+            if in_period(my):
+                zfi_by_ym[my] = rs
         print(f"  ZFI  {ym}: {len(rows)} 行（内容月份 {sorted(_group_by_ym(rows))}）")
 
     incoming_exp = [r for rs in exp_by_ym.values() for r in rs]
@@ -507,7 +523,7 @@ def main():
     pairs = sorted({r["pair"] for r in exposure if r["pair"]})
     snap = {
         "generatedAt": datetime.datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S"),
-        "source": "敞口、记账汇率与 ZFI078 取自云盘 BI 导出（每日 09:10 覆盖更新），评估汇率取自飞书 Base",
+        "source": "敞口、记账汇率与 ZFI078 取自云盘 BI 导出（每日 09:45 覆盖更新），评估汇率取自飞书 Base",
         "mapping": MAPPING,
         "meta": {
             "months": months,
