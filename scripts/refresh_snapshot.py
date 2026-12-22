@@ -251,8 +251,8 @@ class FeishuClient:
 
 # ---------- xlsx 解析 ----------
 def parse_workbook(data: bytes, sheet_name: str):
-    # read_only 流式读取：月度文件行数不多，但全量/累计文件较大，只读模式解析更快、内存更低
-    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+    # 注意：不能用 read_only=True——部分 BI 导出表维度信息异常，只读模式会读成 0 行。
+    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
     try:
         ws = wb[sheet_name]
         rows = list(ws.iter_rows(values_only=True))
