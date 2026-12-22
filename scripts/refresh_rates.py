@@ -43,9 +43,12 @@ MAPPING = {
     "7050": ("美国", "M2", "USD"), "7051": ("美国", "M2", "USD"),
     "7052": ("加拿大", "M13", "CAD"),
     "7061": ("韩国", "M10", "KRW"), "7060": ("日本", "M3", "JPY"),
-    "7070": ("英国", "M7", "GBP"), "7080": ("墨西哥", "M4", "MXN"),
+    "7070": ("英国", "P7", "GBP"), "7080": ("墨西哥", "M4", "MXN"),
     "7081": ("巴西", "M11", "BRL"), "7090": ("澳洲", "M6", "AUD"),
 }
+# 映射指定的计划/前瞻类型（英国 P7）：上月末已维护次月末汇率，当月 1 号即可取；
+# 其余 P 类型（P9 上月参考、通用 P）仍不取。
+PLANNED_TYPES = {wt for _c, wt, _b in MAPPING.values() if wt.startswith("P")}
 TABLES = {
     "韩国": "tblSZYj6nSYX2R85", "波兰": "tbls6CQdy2bTtvi9", "加拿大": "tblvabOXyEhIgcWD",
     "巴西": "tblqBAO71Jwv554G", "香港": "tbliiefC6jfegbkU", "美国": "tblQkkkLe3aaR0c3",
@@ -134,7 +137,7 @@ class BaseRateClient:
                 if not a or not b:
                     continue
                 rt = str(f.get("汇率类型") or "").strip()
-                if rt.startswith("P"):  # P9 上月参考，不取
+                if rt.startswith("P") and rt not in PLANNED_TYPES:  # 其余 P 为上月参考，不取
                     continue
                 country = f.get("国家/地区") or tag
                 idx[(country, a, b, rt)].append((
@@ -152,16 +155,23 @@ class BaseRateClient:
             cands.extend(recs)
         return cands
 
-    def _eligible(self, rec):
-        """生效日不晚于今天：未来预录的汇率当天不能使用。"""
-        return bool(rec[0]) and (self.today is None or rec[0] <= self.today)
+    def _eligible(self, rec, planned=False):
+        """生效日不晚于今天：未来预录的 M 系列汇率当天不能使用。
+        计划/前瞻类型（如英国 P7）上月末已预录次月末价格，当月 1 号即可取，
+        不套用今天截止。"""
+        if not rec[0]:
+            return False
+        if planned:
+            return True
+        return self.today is None or rec[0] <= self.today
 
     def rate_for(self, country, ccy, base, wt, ym):
         """返回 (汇率, 记录日期)；当月无有效记录时为 (None, None)。"""
         cands = self._cands(country, ccy, base, wt)
         if not cands:
             return None, None
-        pool = [x for x in cands if x[0][:7] == ym and self._eligible(x)]
+        planned = wt.startswith("P")
+        pool = [x for x in cands if x[0][:7] == ym and self._eligible(x, planned)]
         if not pool:
             return None, None
         pool.sort(key=lambda x: x[0])
@@ -173,7 +183,8 @@ class BaseRateClient:
         return v, date
 
     def latest_date(self, country, ccy, base, wt):
-        cands = [x for x in self._cands(country, ccy, base, wt) if self._eligible(x)]
+        planned = wt.startswith("P")
+        cands = [x for x in self._cands(country, ccy, base, wt) if self._eligible(x, planned)]
         if not cands:
             return None
         cands.sort(key=lambda x: x[0])

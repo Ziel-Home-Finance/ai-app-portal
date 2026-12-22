@@ -62,9 +62,12 @@ MAPPING = {
     "7050": ("美国", "M2", "USD"), "7051": ("美国", "M2", "USD"),
     "7052": ("加拿大", "M13", "CAD"),
     "7061": ("韩国", "M10", "KRW"), "7060": ("日本", "M3", "JPY"),
-    "7070": ("英国", "M7", "GBP"), "7080": ("墨西哥", "M4", "MXN"),
+    "7070": ("英国", "P7", "GBP"), "7080": ("墨西哥", "M4", "MXN"),
     "7081": ("巴西", "M11", "BRL"), "7090": ("澳洲", "M6", "AUD"),
 }
+# 映射中指定的计划/前瞻类型（如英国 P7，上月末已维护次月末汇率，当月 1 号即可取）；
+# 其余 P 类型（P9 上月参考、通用 P）仍不取。
+PLANNED_TYPES = {wt for _c, wt, _b in MAPPING.values() if wt.startswith("P")}
 TABLES = {
     "韩国": "tblSZYj6nSYX2R85", "波兰": "tbls6CQdy2bTtvi9", "加拿大": "tblvabOXyEhIgcWD",
     "巴西": "tblqBAO71Jwv554G", "香港": "tbliiefC6jfegbkU", "美国": "tblQkkkLe3aaR0c3",
@@ -210,7 +213,7 @@ class FeishuClient:
                 if not a or not b:
                     continue
                 rt = str(f.get("汇率类型") or "").strip()
-                if rt.startswith("P"):
+                if rt.startswith("P") and rt not in PLANNED_TYPES:
                     continue
                 country = f.get("国家/地区") or tag
                 idx[(country, a, b, rt)].append((
