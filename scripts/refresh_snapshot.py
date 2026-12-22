@@ -27,6 +27,7 @@ import io
 import json
 import os
 import re
+import time
 import datetime
 import collections
 import urllib.request
@@ -222,17 +223,21 @@ class FeishuClient:
         return idx
 
     @staticmethod
-    def rate_for(idx, country, ccy, base, wt, ym):
-        cands = []
+    def build_rate_lookup(idx):
+        """把 (国家,从,到,类型) 原始索引展开成双向币对的直接查找表，避免逐行遍历全表。"""
+        lookup = collections.defaultdict(list)
         for (ct, a, b, rt), recs in idx.items():
-            if ct != country or {a, b} != {ccy, base}:
-                continue
-            if rt != wt and rt != "M":
-                continue
-            cands.extend(recs)
-        if not cands:
+            lookup[(ct, a, b, rt)].extend(recs)
+            lookup[(ct, b, a, rt)].extend(recs)
+        return lookup
+
+    @staticmethod
+    def rate_for(lookup, country, ccy, base, wt, ym):
+        recs = list(lookup.get((country, ccy, base, wt), []))
+        recs.extend(lookup.get((country, ccy, base, "M"), []))
+        if not recs:
             return None
-        pool = [x for x in cands if x[0][:7] == ym]
+        pool = [x for x in recs if x[0][:7] == ym]
         if not pool:
             return None
         pool.sort(key=lambda x: x[0])
@@ -246,7 +251,8 @@ class FeishuClient:
 
 # ---------- xlsx 解析 ----------
 def parse_workbook(data: bytes, sheet_name: str):
-    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+    # read_only 流式读取：月度文件行数不多，但全量/累计文件较大，只读模式解析更快、内存更低
+    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
     try:
         ws = wb[sheet_name]
         rows = list(ws.iter_rows(values_only=True))
@@ -459,6 +465,7 @@ def main():
     if not app_id or not app_secret:
         raise SystemExit("缺少 FEISHU_APP_ID / FEISHU_APP_SECRET")
     client = FeishuClient(app_id, app_secret, base_token)
+    t_start = time.perf_counter()
 
     # 1. 盘点云盘文件
     picked = pick_files(client, drive_root)
@@ -475,18 +482,30 @@ def main():
         return by
 
     exp_by_ym, zfi_by_ym = {}, {}
-    for ym, f in sorted(picked["exp"].items()):
+
+    def targets(kind):
+        items = sorted(picked[kind].items())
+        if mode != "period":
+            return items
+        if kind == "exp":
+            # 敞口文件一月一份，文件名月份与内容月份一致，仅下载期间内的文件
+            return [(ym, f) for ym, f in items if in_period(ym)]
+        # ZFI 导出为累计多月：period 只取最新一份，行内再按期间过滤，避免重复解析全部历史文件
+        return [items[-1]] if items else []
+
+    for ym, f in targets("exp"):
         rows = parse_exposure(client.download_bytes(f["token"]))
         for my, rs in _group_by_ym(rows).items():
             if in_period(my):
                 exp_by_ym[my] = rs
         print(f"  敞口 {ym}: {len(rows)} 行（内容月份 {sorted(_group_by_ym(rows))}）")
-    for ym, f in sorted(picked["zfi"].items()):
+    for ym, f in targets("zfi"):
         rows = parse_zfi(client.download_bytes(f["token"]))
         for my, rs in _group_by_ym(rows).items():
             if in_period(my):
                 zfi_by_ym[my] = rs
         print(f"  ZFI  {ym}: {len(rows)} 行（内容月份 {sorted(_group_by_ym(rows))}）")
+    print(f"下载解析完成，耗时 {time.perf_counter() - t_start:.1f}s")
 
     incoming_exp = [r for rs in exp_by_ym.values() for r in rs]
     incoming_zfi = [r for rs in zfi_by_ym.values() for r in rs]
@@ -523,18 +542,22 @@ def main():
     print(f"合并后：敞口 {len(exposure)} 行（替换 {sorted(exp_months)}），"
           f"ZFI {len(zfi)} 行（替换 {sorted(zfi_months)}）")
 
-    # 5. Base 评估汇率回填（仅空缺行），再重算测算列
-    idx = None
-    if app_id and app_secret:
-        idx = client.load_rate_index()
-        print("Base 汇率索引加载完成")
+    # 5. Base 评估汇率回填（仅空缺行），再重算测算列；无空缺行时不拉取 Base，省掉多张表的分页读取
+    lookup = None
+    if any(r["eval"] is None for r in exposure):
+        if app_id and app_secret:
+            raw_idx = client.load_rate_index()
+            lookup = client.build_rate_lookup(raw_idx)
+            print("Base 汇率索引加载完成（存在空缺评估汇率行）")
+        else:
+            print("存在空缺评估汇率行，但缺少应用凭证，跳过回填")
     refill = 0
     for r in exposure:
-        if r["eval"] is None and idx is not None:
+        if r["eval"] is None and lookup is not None:
             m = MAPPING.get(r["comp"])
             if m:
                 country, wt, _base = m
-                r["eval"] = client.rate_for(idx, country, r["ccy"], r["base"], wt, r["ym"])
+                r["eval"] = client.rate_for(lookup, country, r["ccy"], r["base"], wt, r["ym"])
                 if r["eval"] is not None:
                     refill += 1
         r["vol1"] = compute_vol1(r["expTc"], r["book"], r["cnyRate"])
@@ -587,7 +610,8 @@ def main():
     storage.put_object(SNAPSHOT_OBJ, snapshot_bytes, "application/json; charset=utf-8")
     storage.put_object(INDEX_OBJ, index_bytes, "application/json; charset=utf-8")
     print(f"已上传 Storage：{bucket}/{SNAPSHOT_OBJ} ({len(snapshot_bytes)/1024/1024:.2f} MB)，"
-          f"{INDEX_OBJ} ({len(index_bytes)/1024:.1f} KB)；回填评估汇率 {refill} 行")
+          f"{INDEX_OBJ} ({len(index_bytes)/1024:.1f} KB)；回填评估汇率 {refill} 行；"
+          f"总耗时 {time.perf_counter() - t_start:.1f}s")
 
 
 if __name__ == "__main__":
