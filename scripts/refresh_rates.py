@@ -221,7 +221,7 @@ def main():
                 v, date = client.rate_for(country, ccy, base, wt, ym)
 
         if v is not None:
-            rates[key] = {"v": v, "date": date}
+            rates[key] = {"v": v, "date": date, "country": country}
         else:
             date = None
 
