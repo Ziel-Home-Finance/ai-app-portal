@@ -428,19 +428,30 @@ def main():
     picked = pick_files(client, drive_root)
     print(f"云盘匹配：敞口 {len(picked['exp'])} 份，ZFI {len(picked['zfi'])} 份")
 
-    # 2. 下载并解析
-    incoming_exp, incoming_zfi = [], []
-    exp_months, zfi_months = set(), set()
+    # 2. 下载并解析；按行内 ym 归集，同月在多份文件中重复出现时只保留最后一份
+    #    （ZFI 导出为累计多月，12 份文件都会重复包含 01–11，不能逐份追加）。
+    def _group_by_ym(rows):
+        by = collections.defaultdict(list)
+        for r in rows:
+            if r["ym"]:
+                by[r["ym"]].append(r)
+        return by
+
+    exp_by_ym, zfi_by_ym = {}, {}
     for ym, f in sorted(picked["exp"].items()):
         rows = parse_exposure(client.download_bytes(f["token"]))
-        incoming_exp.extend(rows)
-        exp_months.update({r["ym"] for r in rows if r["ym"]})
-        print(f"  敞口 {ym}: {len(rows)} 行（内容月份 {sorted({r['ym'] for r in rows if r['ym']})}）")
+        for my, rs in _group_by_ym(rows).items():
+            exp_by_ym[my] = rs
+        print(f"  敞口 {ym}: {len(rows)} 行（内容月份 {sorted(_group_by_ym(rows))}）")
     for ym, f in sorted(picked["zfi"].items()):
         rows = parse_zfi(client.download_bytes(f["token"]))
-        incoming_zfi.extend(rows)
-        zfi_months.update({r["ym"] for r in rows if r["ym"]})
-        print(f"  ZFI  {ym}: {len(rows)} 行（内容月份 {sorted({r['ym'] for r in rows if r['ym']})}）")
+        for my, rs in _group_by_ym(rows).items():
+            zfi_by_ym[my] = rs
+        print(f"  ZFI  {ym}: {len(rows)} 行（内容月份 {sorted(_group_by_ym(rows))}）")
+
+    incoming_exp = [r for rs in exp_by_ym.values() for r in rs]
+    incoming_zfi = [r for rs in zfi_by_ym.values() for r in rs]
+    exp_months, zfi_months = set(exp_by_ym), set(zfi_by_ym)
 
     # 3. 取基线快照：Storage 优先；404 回退本地打包基线
     snap = None
