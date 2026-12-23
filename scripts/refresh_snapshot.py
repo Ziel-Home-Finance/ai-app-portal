@@ -42,6 +42,7 @@ warnings.filterwarnings("ignore")
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCAL_BASELINE = os.path.join(BASE_DIR, "data", "snapshot.base.json")
 RATES_FILE = os.path.join(BASE_DIR, "data", "rates.json")
+ROWS_INDEX = os.path.join(BASE_DIR, "data", "rows.index.json")
 
 DEFAULT_BASE_TOKEN = "UbPJbTwvOaSAXdsMsKlclS9HnHf"
 DEFAULT_DRIVE_ROOT = "Zu1YfmyJdl3yszdCXuJcAUxKnPg"
@@ -561,6 +562,10 @@ def main():
     storage.ensure_bucket()
     storage.put_object(SNAPSHOT_OBJ, snapshot_bytes, "application/json; charset=utf-8")
     storage.put_object(INDEX_OBJ, index_bytes, "application/json; charset=utf-8")
+    # 索引回写仓库工作副本：供本工作流下一步提交回 main，保持 Pages 静态副本与 Storage 同步，
+    # 避免新出现的公司/货币对组合只进 Storage、仓库/Pages 索引滞后而被取数流程漏掉。
+    with open(ROWS_INDEX, "wb") as f:
+        f.write(index_bytes)
     print(f"已上传 Storage：{bucket}/{SNAPSHOT_OBJ} ({len(snapshot_bytes)/1024/1024:.2f} MB)，"
           f"{INDEX_OBJ} ({len(index_bytes)/1024:.1f} KB)；回填评估汇率 {refill} 行；"
           f"总耗时 {time.perf_counter() - t_start:.1f}s")
