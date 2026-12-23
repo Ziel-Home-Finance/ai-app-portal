@@ -1,7 +1,8 @@
 name: Refresh Dashboard Snapshot
 
 # 每日一次（北京时间 09:45，UTC 01:45）：等同事 BI 09:10 导出覆盖云盘后，
-# 拉取云盘 xlsx 按月份增量合并明细快照，回填评估汇率，覆盖上传 Supabase Storage。
+# 拉取云盘 xlsx 按月份增量合并明细快照，回填评估汇率，覆盖上传 Supabase Storage；
+# 重建后的精简行索引回推仓库 main，保持 GitHub Pages 静态索引与 Storage 同步。
 # 也可在 Actions 页面手动 Run workflow（workflow_dispatch）立即执行。
 on:
   schedule:
@@ -30,7 +31,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   refresh:
@@ -60,3 +61,15 @@ jobs:
           SNAPSHOT_TO: ${{ inputs.to || '' }}
           SNAPSHOT_KEEP_TO: ${{ inputs.keep_to || '' }}
         run: python scripts/refresh_snapshot.py
+
+      - name: Commit updated rows.index.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/rows.index.json
+          if git diff --cached --quiet; then
+            echo "rows.index.json 无变化，跳过提交"
+          else
+            git commit -m "chore: refresh exposure row index (run ${{ github.run_number }})"
+            git push
+          fi
