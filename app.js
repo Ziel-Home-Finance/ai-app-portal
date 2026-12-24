@@ -15,6 +15,7 @@ let state = { meta: { title: 'AI 应用导航台', subtitle: '', adminPassword: 
 let isAdmin = false;
 let hasDraft = false;
 let catEditIndex = -1; // -1 表示新增，>=0 为编辑的分类下标
+let hotClicks7d = {}; // 应用 id → 近 7 天点击次数（用于火热应用组内排序）
 let filter = { category: 'all', view: 'group', q: '' };
 
 const $ = (s) => document.querySelector(s);
@@ -125,6 +126,28 @@ function localAggregate() {
   visits.sort((a, b) => b.t - a.t);
   clickRows.sort((a, b) => b.count - a.count);
   return { visits, clickRows, offline: true };
+}
+
+// 拉取近 7 天各应用点击次数，用于「火热应用」组内排序；失败回退本机缓存
+async function loadHotClicks() {
+  const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const counts = {};
+  try {
+    const url = SB_URL + '/rest/v1/' + SB_TABLE
+      + '?select=app_id&type=eq.click&ts=gte.' + encodeURIComponent(new Date(cutoff).toISOString())
+      + '&limit=10000';
+    const resp = await fetch(url, { headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY } });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const rows = await resp.json();
+    rows.forEach((r) => { if (r.app_id) counts[r.app_id] = (counts[r.app_id] || 0) + 1; });
+  } catch (e) {
+    const s = loadStats();
+    Object.keys(s.appClicks || {}).forEach((id) => {
+      const n = filterByRange(s.appClicks[id], 7).length;
+      if (n) counts[id] = n;
+    });
+  }
+  hotClicks7d = counts;
 }
 
 async function renderStats() {
@@ -677,6 +700,9 @@ async function init() {
 
   // 记录本次页面访问（云端全员统计，本机缓存兜底）
   sbReport('visit', null);
+
+  // 拉取近 7 天点击次数，用于火热应用的组内排序；拿到后重绘一次
+  loadHotClicks().then(() => { render(); }).catch(() => {});
 }
 
 function bind() {
@@ -751,6 +777,23 @@ function makeChip(id, label, count, active) {
   b.addEventListener('click', () => { filter.category = id; renderCategories(); render(); });
   return b;
 }
+// 组内展示排序：置顶 > 火热（按近 7 天点击降序）> 默认顺序
+function sortAppsForDisplay(apps) {
+  return apps
+    .map((a, i) => ({ a: a, i: i }))
+    .sort((x, y) => {
+      const px = x.a.pinned ? 1 : 0, py = y.a.pinned ? 1 : 0;
+      if (px !== py) return py - px;
+      const hx = x.a.hot ? 1 : 0, hy = y.a.hot ? 1 : 0;
+      if (hx !== hy) return hy - hx;
+      if (hx === 1) {
+        const d = (hotClicks7d[y.a.id] || 0) - (hotClicks7d[x.a.id] || 0);
+        if (d !== 0) return d;
+      }
+      return x.i - y.i; // 其余保持原有相对顺序
+    })
+    .map((o) => o.a);
+}
 function getFiltered() {
   let apps = state.apps.slice();
   if (filter.category !== 'all') apps = apps.filter((a) => a.category === filter.category);
@@ -760,8 +803,7 @@ function getFiltered() {
       return t.includes(filter.q);
     });
   }
-  apps.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
-  return apps;
+  return sortAppsForDisplay(apps);
 }
 function render() {
   const apps = getFiltered();
