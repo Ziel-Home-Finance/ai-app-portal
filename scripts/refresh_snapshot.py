@@ -525,7 +525,7 @@ def main():
     pairs = sorted({r["pair"] for r in exposure if r["pair"]})
     snap = {
         "generatedAt": datetime.datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S"),
-        "source": "敞口、记账汇率与 ZFI078 取自云盘 BI 导出（每日 09:45 覆盖更新），评估汇率取自飞书 Base",
+        "source": "敞口、记账汇率与 ZFI078 取自云盘 BI 导出（每日 09:20 覆盖更新），评估汇率取自飞书 Base",
         "mapping": MAPPING,
         "meta": {
             "months": months,
